@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The README covers installing from npm, every option and use in CI.** It described running the formatter from a clone.
 - **Releases are published to npm with trusted publishing.** The publish workflow no longer reads an `NPM_TOKEN` secret; npm accepts the release because it comes from `publish.yml` in this repository, and signs a provenance statement for it. `package.json` now has the `repository` field npm checks for that.
 
 ## [0.1.10] — 2026-07-16
