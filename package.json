@@ -1,6 +1,10 @@
 {
   "name": "pike-fmt",
   "version": "0.1.10",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheSmuks/pike-fmt.git"
+  },
   "type": "module",
   "main": "dist/cli.js",
   "bin": {
