@@ -56,6 +56,13 @@ describe("continuation lines keep their distance", () => {
 
   test("with tab indentation the alignment is kept as it is written", () =>
     expectFormat("void f() {\n\t\tfoo(a,\n\t\t    b);\n}\n", "void f() {\n\tfoo(a,\n\t    b);\n}\n", { useTabs: true, tabSize: 4 }));
+
+  test("with tab indentation a hanging line keeps its tab", () =>
+    expectFormat("void f() {\n\t\tfoo(\n\t\t\ta,\n\t\t);\n}\n", "void f() {\n\tfoo(\n\t\ta,\n\t);\n}\n", { useTabs: true, tabSize: 4 }));
+
+  test("with tab indentation there is no tab after alignment spaces", () =>
+    expectFormat("void f() {\n  x = g(lambda() {\n          if (a)\n  \t    b(c,\n\t      d);\n        });\n}\n",
+      "void f() {\n\tx = g(lambda() {\n\t        if (a)\n\t          b(c,\n\t            d);\n\t      });\n}\n", { useTabs: true }));
 });
 
 describe("statements inside an expression", () => {

@@ -13,7 +13,7 @@
  *   --check              Check if file needs formatting, exit non-zero if so
  *   --diff               Show unified diff of changes
  *   --list               List files that would be changed
- *   --operator-spacing   Enable operator spacing normalization
+ *   --operator-spacing   Also put blanks around operators and after commas
  *   -w, --write          Write formatted output back to file (in-place)
  *   --wasm-path <path>   Path to tree-sitter-pike.wasm (or set PIKE_FMT_WASM env var)
  *   --help               Show this help message
@@ -148,6 +148,7 @@ Options:
   --check              Check if file needs formatting, exit non-zero if so
   --diff               Show unified diff of changes
   --list               List files that would be changed
+  --operator-spacing   Also put blanks around operators and after commas
   -w, --write          Write formatted output back to file (in-place)
   --wasm-path <path>   Path to tree-sitter-pike.wasm (or set PIKE_FMT_WASM env var)
   --help               Show this help message

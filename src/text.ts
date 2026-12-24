@@ -28,11 +28,6 @@ export function tabsOfWidth(width: number): string {
   return "\t".repeat(Math.floor(width / TAB_STOP)) + " ".repeat(width % TAB_STOP);
 }
 
-/** The line without its leading and trailing blanks. */
-export function trimBlanks(line: string): string {
-  return line.replace(/^[ \t]+|[ \t]+$/g, "");
-}
-
 /**
  * Remove trailing blanks, except after a backslash: `\` followed by a blank is
  * not a continuation, and without the blank it would swallow the next line.

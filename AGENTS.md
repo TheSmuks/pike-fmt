@@ -58,6 +58,7 @@ src/
   formatter.ts       # Entry points, options and the token guard
   layout.ts          # Where each row belongs, from the parse tree
   indent.ts          # Indentation and trailing blanks, from the layout
+  operator-spacing.ts # Blanks between tokens (--operator-spacing)
   rows.ts            # Which rows start inside a string, comment or directive, or in an off region
   lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
   text.ts            # Blanks and line endings
@@ -69,6 +70,7 @@ tests/
   tokens.test.ts     # Lexer, token guard, string contents
   alignment.test.ts  # What default mode changes and what it keeps
   regions.test.ts    # pike-fmt: off and on
+  operator-spacing.test.ts # Blanks between tokens
   bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)

@@ -10,7 +10,7 @@ also changes the blanks between tokens.
 ### Data Flow
 
 ```
-Pike source → tree-sitter parse → layout of rows → indentation → [operator spacing] → token guard
+Pike source → tree-sitter parse → [operator spacing] → layout of rows → indentation → token guard
 ```
 
 ## Core Components
@@ -21,7 +21,6 @@ Entry points and options:
 - `format(source, options?, parser)` — main entry point, returns the formatted string
 - `formatWithReport(source, options?, parser)` — the same, with a `refused` flag
 - `guardTokens(source, formatted)` — returns the input when formatting changed a token
-- `normalizeOperatorSpacing(source)` — experimental operator spacing (Phase 4)
 
 ### `src/layout.ts`, `src/indent.ts`, `src/rows.ts`
 
@@ -32,6 +31,12 @@ Entry points and options:
 - The lexer decides where strings and directives are, not the tree. Rows inside a string are never touched.
 - Children of a node with a syntax error keep their distance; only what is well-formed inside them is laid out.
 - The result is stable after one pass. Every decision that depends on a column of the input holds again for the output.
+
+### `src/operator-spacing.ts`
+
+`spaceOperators(source, rows, root)` runs before the indentation. It edits gaps between neighbouring lexer tokens on one row, and asks the tree only about operators that lack a blank. **Invariant:** an edit is a blank added to an empty gap or a gap removed before `(`; the text of a token is never rewritten.
+
+`web-tree-sitter` is imported as a type only, outside the CLI. The language server passes in a parser from its own copy of that package, and a class of ours would belong to another, uninitialized one.
 
 ### `src/lexer.ts`
 
@@ -74,6 +79,7 @@ src/
   formatter.ts       # Entry points, options and the token guard
   layout.ts          # Where each row belongs, from the parse tree
   indent.ts          # Indentation and trailing blanks, from the layout
+  operator-spacing.ts # Blanks between tokens (--operator-spacing)
   rows.ts            # Which rows start inside a string, comment or directive, or in an off region
   lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
   text.ts            # Blanks and line endings
@@ -85,6 +91,7 @@ tests/
   tokens.test.ts     # Lexer, token guard, string contents
   alignment.test.ts  # What default mode changes and what it keeps
   regions.test.ts    # pike-fmt: off and on
+  operator-spacing.test.ts # Blanks between tokens
   bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
