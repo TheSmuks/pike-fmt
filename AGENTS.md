@@ -56,11 +56,13 @@ These conventions define expected output for the formatter:
 ```
 src/
   formatter.ts       # Tree-walking formatter using tree-sitter-pike
+  lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
   cli.ts             # CLI entry point (args, file I/O, modes)
   diff.ts            # TextEdit[] computation for LSP integration
 tests/
   formatter.test.ts  # Integration tests against corpus fixtures
   diff.test.ts       # Unit tests for diff utilities
+  tokens.test.ts     # Lexer, token guard, string contents
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
 dist/                # Compiled JavaScript (gitignore)
