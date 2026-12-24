@@ -58,8 +58,8 @@ describe.skipIf(!distBuilt)("packaged CLI: asset resolution", () => {
 
     expect(result.stderr).not.toContain("tree-sitter-pike.wasm not found");
     expect(result.status).toBe(0);
-    // Indentation and operator spacing are normalized; brace style is left as authored.
-    expect(result.stdout).toBe("int main(){\n  int x = 1;\n}\n");
+    // Only the indentation changes; spacing inside the line and brace style stay as authored.
+    expect(result.stdout).toBe("int main(){\n  int x  =  1;\n}\n");
   });
 
   test("reports its real package version", () => {

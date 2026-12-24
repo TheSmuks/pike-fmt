@@ -281,10 +281,10 @@ describe("split control-flow lines", () => {
     expect(result).toBe(`int main() {\n  if (a &&\n      b) {\n    x();\n  }\n}\n`);
   });
 
-  test("normalizes else after closing block onto the same line", async () => {
+  test("keeps else on its own line", async () => {
     const input = `int main() {\nif (a) {\nx();\n}\nelse {\ny();\n}\n}\n`;
     const result = await formatSource(input);
-    expect(result).toBe(`int main() {\n  if (a) {\n    x();\n  } else {\n    y();\n  }\n}\n`);
+    expect(result).toBe(`int main() {\n  if (a) {\n    x();\n  }\n  else {\n    y();\n  }\n}\n`);
   });
 
   test("keeps inline else body at the else's indent", async () => {
@@ -300,8 +300,6 @@ describe("split control-flow lines", () => {
   });
 
   test("is idempotent for brace-optional nested if/else with `} else if`", async () => {
-    // A `}` closing an inner else-block merged onto an outer if's `else if`:
-    // the format pass settles this on a second pass, so format() must stabilize.
     await assertIdempotent(
       `void f() {\nif (a)\nif (b)\nx();\nelse\n{\ny();\n}\nelse if (c) {\nz();\n}\n}\n`,
     );

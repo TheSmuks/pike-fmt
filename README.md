@@ -57,7 +57,8 @@ class Foo {
   void create() {
     if (x) {
       write("a");
-    } else {
+    }
+    else {
       write("b");
     }
   }
@@ -75,15 +76,25 @@ pike-fmt -w .
 | Always | Only with `--operator-spacing` |
 |---|---|
 | Indents with 2 spaces | Puts spaces around operators: `x=1+2` → `x = 1 + 2` |
-| Joins `else` to the closing brace: `} else {` | Removes the space before call arguments: `f (x)` → `f(x)` |
-| Removes trailing spaces and collapses repeated ones | |
-| Shortens long runs of blank lines | |
+| Moves the lines that continue a statement along with it, so aligned code stays aligned | Removes the space before call arguments: `f (x)` → `f(x)` |
+| Removes blanks at the ends of lines and blank lines at the end of the file | |
+
+Nothing else changes: spacing inside a line stays, in code and in `#define` lines, and no line is joined, split or removed.
+
+Aligned code keeps the layout you or Emacs gave it:
+
+```pike
+mapping m = ([ "a":   1,
+               "bb":  2 ]);
+```
+
+Tabs in the input count as 8 columns. Next to a syntax error the lines keep their indentation, because the structure there is a guess.
 
 A file keeps the line ending it uses, LF or CRLF. If it mixes them, every line gets the more common one, except line breaks inside strings.
 
 Files are read and written byte by byte, so any encoding that extends ASCII works, whatever `#charset` says. Files with NUL bytes, such as UTF-16, are skipped with a message.
 
-Text inside strings and comments is kept. The opening brace stays on the line where you put it.
+Text inside strings and comments is kept; the lines of a comment move with its first line. The opening brace stays on the line where you put it.
 
 > **Warning:** `--operator-spacing` is experimental and can damage `#define` lines ([#30](https://github.com/TheSmuks/pike-fmt/issues/30)). Review the diff before you commit.
 

@@ -1,9 +1,9 @@
 class Outer
 {
-  int foo;
+  int	foo;
   string bar = "hello";
 
-  class Inner
+  class	Inner
   {
     int x;
 

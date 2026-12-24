@@ -13,6 +13,21 @@ export function leadingBlanks(line: string): string {
   return line.match(/^[ \t]*/)?.[0] ?? "";
 }
 
+/** Columns a tab advances to. Emacs and the Pike sources use 8, whatever the indentation is. */
+const TAB_STOP = 8;
+
+/** Width of a run of blanks. */
+export function widthOf(blanks: string): number {
+  let width = 0;
+  for (const blank of blanks) width = blank === "\t" ? width - (width % TAB_STOP) + TAB_STOP : width + 1;
+  return width;
+}
+
+/** Blanks of the given width, with as many tabs as fit. */
+export function tabsOfWidth(width: number): string {
+  return "\t".repeat(Math.floor(width / TAB_STOP)) + " ".repeat(width % TAB_STOP);
+}
+
 /** The line without its leading and trailing blanks. */
 export function trimBlanks(line: string): string {
   return line.replace(/^[ \t]+|[ \t]+$/g, "");

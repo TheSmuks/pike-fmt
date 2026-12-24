@@ -55,7 +55,10 @@ These conventions define expected output for the formatter:
 
 ```
 src/
-  formatter.ts       # Tree-walking formatter using tree-sitter-pike
+  formatter.ts       # Entry points, options and the token guard
+  layout.ts          # Where each row belongs, from the parse tree
+  indent.ts          # Indentation and trailing blanks, from the layout
+  rows.ts            # Which rows start inside a string, comment or directive
   lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
   text.ts            # Blanks and line endings
   cli.ts             # CLI entry point (args, file I/O, modes)
@@ -64,6 +67,7 @@ tests/
   formatter.test.ts  # Integration tests against corpus fixtures
   diff.test.ts       # Unit tests for diff utilities
   tokens.test.ts     # Lexer, token guard, string contents
+  alignment.test.ts  # What default mode changes and what it keeps
   bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
