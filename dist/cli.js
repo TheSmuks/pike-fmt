@@ -3267,8 +3267,17 @@ var CONTROL_FLOW = new Set([
   "switch_statement"
 ]);
 var BODIES = new Set(["block", "class_body"]);
-var COMMENTS = new Set(["line_comment", "block_comment", "doc_comment", "comment"]);
-var DIRECTIVE = "preprocessor_directive";
+var BRACED = new Set(["enum_decl", "modifier_block"]);
+var COMMENTS = new Set(["line_comment", "block_comment", "autodoc_comment"]);
+var DIRECTIVES = new Set([
+  "preprocessor_directive",
+  "preproc_if",
+  "preproc_branch",
+  "preproc_endif",
+  "preproc_define",
+  "preproc_undef",
+  "preproc_include"
+]);
 var CASE_LABELS = new Set(["case_clause", "default_clause"]);
 function isBroken(node) {
   return node.children.some((child) => child.type === "ERROR" || child.isMissing);
@@ -3307,7 +3316,7 @@ class LayoutBuilder {
     }
   }
   statement(node, base) {
-    if (node.type === DIRECTIVE)
+    if (DIRECTIVES.has(node.type))
       return;
     const starts = this.startsRow(node);
     this.place(node, base);
@@ -3317,7 +3326,7 @@ class LayoutBuilder {
     this.keepRest(node);
   }
   kept(node) {
-    if (node.type === DIRECTIVE)
+    if (DIRECTIVES.has(node.type))
       return;
     const row = node.startPosition.row;
     if (row === node.endPosition.row)
@@ -3331,8 +3340,8 @@ class LayoutBuilder {
         this.kept(child);
     else if (BODIES.has(node.type))
       this.body(node, base);
-    else if (node.type === "enum_decl")
-      this.enumeration(node, base);
+    else if (BRACED.has(node.type))
+      this.braced(node, base);
     else if (CONTROL_FLOW.has(node.type))
       this.controlFlow(node, base);
     else if (node.type === "labeled_statement")
@@ -3343,7 +3352,9 @@ class LayoutBuilder {
         this.part(node, child, base);
   }
   part(parent, child, base) {
-    if (!BODIES.has(child.type)) {
+    if (CONTROL_FLOW.has(child.type) && this.startsRow(child)) {
+      this.kept(child);
+    } else if (!BODIES.has(child.type)) {
       if (child.startPosition.row !== child.endPosition.row)
         this.parts(child, base);
     } else if (parent.type.endsWith("_expr") || parent.type === "anon_class") {
@@ -3367,7 +3378,7 @@ class LayoutBuilder {
     const columns = new Set;
     for (const child of node.children) {
       const start2 = this.rows[child.startPosition.row];
-      const isStatement = child.type !== "{" && child.type !== "}" && !COMMENTS.has(child.type) && child.type !== DIRECTIVE;
+      const isStatement = child.type !== "{" && child.type !== "}" && !COMMENTS.has(child.type) && !DIRECTIVES.has(child.type);
       if (isStatement && this.startsRow(child))
         columns.add(start2.column);
     }
@@ -3379,7 +3390,7 @@ class LayoutBuilder {
       this.parts(node, { row, levels: 0 });
     }
   }
-  enumeration(node, base) {
+  braced(node, base) {
     const open = node.children.findIndex((child) => child.type === "{");
     node.children.forEach((child, i2) => {
       if (child.type === "{" || child.type === "}")
@@ -3404,13 +3415,13 @@ class LayoutBuilder {
         inCondition = true;
       } else if (!child.isNamed) {
         this.place(child, owner);
-      } else if (child.type === DIRECTIVE) {
+      } else if (DIRECTIVES.has(child.type)) {
         return;
       } else if (COMMENTS.has(child.type)) {
-        const next = children.slice(i2 + 1).find((sibling) => !COMMENTS.has(sibling.type) && sibling.type !== DIRECTIVE);
+        const next = children.slice(i2 + 1).find((sibling) => !COMMENTS.has(sibling.type) && !DIRECTIVES.has(sibling.type));
         this.statement(child, next?.type === "else" ? owner : inside(owner));
       } else if (child.type === "block") {
-        this.place(child, base);
+        this.place(child, owner);
         if (node.type === "switch_statement")
           this.switchBody(child, base);
         else
@@ -3425,7 +3436,7 @@ class LayoutBuilder {
     if (body2 === undefined || !CONTROL_FLOW.has(body2.type) || body2.type === "do_while_statement")
       return null;
     const own = this.startsRow(body2) ? { row: body2.startPosition.row, levels: 0 } : base;
-    const statements = body2.namedChildren.filter((child) => !COMMENTS.has(child.type) && child.type !== DIRECTIVE);
+    const statements = body2.namedChildren.filter((child) => !COMMENTS.has(child.type) && !DIRECTIVES.has(child.type));
     const inner = this.openIf(statements[statements.length - 1], own);
     if (inner !== null || body2.type !== "if_statement")
       return inner;
@@ -3700,15 +3711,27 @@ function readRows(source) {
     inside: null,
     tokenRow: row2,
     endsInString: false,
-    isDirective: false
+    isDirective: false,
+    under: null
   }));
   let row = 0;
   let rowStart = 0;
+  let trailing = null;
   for (const token of tokenize(source)) {
     while (rowStart + lines[row].length < token.start)
       rowStart += lines[row++].length + 1;
     if (token.kind === "directive" && token.start === rowStart + leadingBlanks(lines[row]).length) {
       rows[row].isDirective = true;
+    }
+    if (source.startsWith("//", token.start) && token.kind === "comment") {
+      const before = lines[row].slice(0, token.start - rowStart);
+      const column = widthOf(before);
+      if (before !== leadingBlanks(before)) {
+        trailing = { row, length: trimLineEnd(lines[row]).length - before.length, column, lastRow: row };
+      } else if (trailing?.lastRow === row - 1 && trailing.column === column) {
+        rows[row].under = trailing;
+        trailing.lastRow = row;
+      }
     }
     const tokenRow = row;
     while (rowStart + lines[row].length < token.end) {
@@ -3734,6 +3757,13 @@ function keepDistance(own, from, to, options) {
   const width = Math.max(0, widthOf(to) + distance);
   return options.useTabs ? tabsOfWidth(width) : " ".repeat(width);
 }
+function alignUnder(comment, formatted, indent, own, options) {
+  const line = trimLineEnd(formatted);
+  const column = widthOf(line.slice(0, line.length - comment.length));
+  if (widthOf(own) === column)
+    return own;
+  return options.useTabs ? indent + " ".repeat(column - widthOf(indent)) : " ".repeat(column);
+}
 function placeOf(row, places, index) {
   if (row.inside !== null)
     return { row: row.tokenRow, levels: "keep" };
@@ -3750,7 +3780,8 @@ function indentRows(source, root, options) {
     first: row.inside !== null || row.isDirective ? "" : row.text.charAt(before[i2].length)
   })));
   const after = [];
-  return rows.map((row, i2) => {
+  const result = [];
+  const indentRow = (row, i2) => {
     if (row.inside === "string") {
       after.push(before[i2]);
       return row.text;
@@ -3762,13 +3793,17 @@ function indentRows(source, root, options) {
     const place = placeOf(row, places, i2);
     const from = place.row < 0 ? "" : before[place.row];
     const to = place.row < 0 ? "" : after[place.row];
-    const indent = place.levels === "keep" ? keepDistance(before[i2], from, to, options) : to + levelsOf(place.levels, options);
+    let indent = place.levels === "keep" ? keepDistance(before[i2], from, to, options) : to + levelsOf(place.levels, options);
+    if (row.under)
+      indent = alignUnder(row.under, result[row.under.row], after[row.under.row], indent, options);
     after.push(indent);
     const content = row.text.slice(before[i2].length);
     if (row.endsInString)
       return indent + content;
     return content === "" ? "" : indent + trimLineEnd(content);
-  });
+  };
+  rows.forEach((row, i2) => result.push(indentRow(row, i2)));
+  return result;
 }
 
 // src/formatter.ts

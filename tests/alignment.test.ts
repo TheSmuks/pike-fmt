@@ -67,6 +67,27 @@ describe("statements inside an expression", () => {
       "void f() {\n  mixed e = catch {\n      g();\n#if 1\n      h();\n#endif\n    };\n}\n"));
 });
 
+describe("comments aligned under a comment after code", () => {
+  test("keep their column", () =>
+    expectFormat("void f() {\n    a = 1; // one\n           // two\n           // three\n    // other\n}\n",
+      "void f() {\n  a = 1; // one\n         // two\n         // three\n  // other\n}\n"));
+
+  // The tab before the comment gets narrower or wider when the line moves.
+  test("follow it over a tab", () =>
+    expectFormat("void f() {\n    exit(1);\t// one\n\t\t// two\n}\n", "void f() {\n  exit(1);\t// one\n                // two\n}\n"));
+
+  test("with tabs, after the indentation of the code", () =>
+    expectFormat("void f() {\n  a = 1; // one\n         // two\n}\n", "void f() {\n\ta = 1; // one\n\t       // two\n}\n", { useTabs: true }));
+
+  // `case 1: ` is as wide as a tab, so the comments end up in one column by chance.
+  test("with tabs, when the indentation reaches the same column", () =>
+    expectFormat("void f() {\nswitch (a) {\ncase 1: // one\n// two\nb();\n}\n}\n",
+      "void f() {\n\tswitch (a) {\n\t\tcase 1: // one\n\t\t\t// two\n\t\t\tb();\n\t}\n}\n", { useTabs: true }));
+
+  test("not when a line is between them", () =>
+    expectFormat("void f() {\n    a = 1; // one\n\n           // two\n}\n", "void f() {\n  a = 1; // one\n\n  // two\n}\n"));
+});
+
 describe("statements", () => {
   test("else belongs to the nearest if without one", () =>
     expectFormat("void f() {\nif (a)\nif (b) x();\nelse if (c)\nif (d)\ny();\nelse z();\n}\n",
@@ -76,6 +97,25 @@ describe("statements", () => {
   test("else in a brace-less loop", () =>
     expectFormat("void f() {\nforeach (a, b)\nif (c)\nif (d)\nx();\nelse y();\n}\n",
       "void f() {\n  foreach (a, b)\n    if (c)\n      if (d)\n        x();\n      else y();\n}\n"));
+
+  test("a block of declarations that share a modifier", () =>
+    expectFormat("class C {\nprotected\n{\nint x;\nvoid f() {\ng();\n}\n}\n}\n",
+      "class C {\n  protected\n  {\n    int x;\n    void f() {\n      g();\n    }\n  }\n}\n"));
+
+  test("a block after a nested else", () =>
+    expectFormat("void f() {\nif (a)\nif (b)\nx();\nelse\n{\ny();\n}\n}\n",
+      "void f() {\n  if (a)\n    if (b)\n      x();\n    else\n    {\n      y();\n    }\n}\n"));
+
+  test("a block after an else that the grammar gives to an outer if", () =>
+    expectFormat("void f() {\nforeach (a, b)\nif (c)\nif (d)\nx();\nelse\n{\ny();\n}\n}\n",
+      "void f() {\n  foreach (a, b)\n    if (c)\n      if (d)\n        x();\n      else\n      {\n        y();\n      }\n}\n"));
+
+  test("a statement as a macro argument", () =>
+    expectFormat("void f() {\n    DECODE (c,\n            if (a)\n              return 1;);\n}\n",
+      "void f() {\n  DECODE (c,\n          if (a)\n            return 1;);\n}\n"));
+
+  test("an autodoc comment before else", () =>
+    expectFormat("void f() {\nif (a)\nx();\n//! b\nelse y();\n}\n", "void f() {\n  if (a)\n    x();\n  //! b\n  else y();\n}\n"));
 
   test("a function after a comment on its line", () =>
     expectFormat("class C {\n/* p */ int f()\n{\ng();\n}\n}\n", "class C {\n  /* p */ int f()\n  {\n    g();\n  }\n}\n"));

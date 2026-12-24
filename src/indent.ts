@@ -2,7 +2,7 @@
 
 import type { Node } from "web-tree-sitter";
 import { layOut, type Place } from "./layout";
-import { readRows, type Row } from "./rows";
+import { readRows, type Row, type TrailingComment } from "./rows";
 import { leadingBlanks, tabsOfWidth, trimLineEnd, widthOf } from "./text";
 
 export interface IndentOptions {
@@ -29,6 +29,17 @@ function keepDistance(own: string, from: string, to: string, options: IndentOpti
   return options.useTabs ? tabsOfWidth(width) : " ".repeat(width);
 }
 
+/**
+ * Blanks up to the column of a comment, which moved with the code before it.
+ * `indent` starts the line of that code, `own` is the usual place of this row.
+ */
+function alignUnder(comment: TrailingComment, formatted: string, indent: string, own: string, options: IndentOptions): string {
+  const line = trimLineEnd(formatted);
+  const column = widthOf(line.slice(0, line.length - comment.length));
+  if (widthOf(own) === column) return own;
+  return options.useTabs ? indent + " ".repeat(column - widthOf(indent)) : " ".repeat(column);
+}
+
 /** Where a row goes. A row inside a comment moves with the row the comment starts on. */
 function placeOf(row: Row, places: readonly (Place | undefined)[], index: number): Place {
   if (row.inside !== null) return { row: row.tokenRow, levels: "keep" };
@@ -49,8 +60,9 @@ export function indentRows(source: string, root: Node, options: IndentOptions): 
     first: row.inside !== null || row.isDirective ? "" : row.text.charAt(before[i].length),
   })));
   const after: string[] = [];
+  const result: string[] = [];
 
-  return rows.map((row, i) => {
+  const indentRow = (row: Row, i: number): string => {
     // A row inside a string is the string's value; one inside a directive may
     // be part of a string too, so only its trailing blanks go.
     if (row.inside === "string") {
@@ -64,12 +76,15 @@ export function indentRows(source: string, root: Node, options: IndentOptions): 
     const place = placeOf(row, places, i);
     const from = place.row < 0 ? "" : before[place.row];
     const to = place.row < 0 ? "" : after[place.row];
-    const indent = place.levels === "keep"
+    let indent = place.levels === "keep"
       ? keepDistance(before[i], from, to, options)
       : to + levelsOf(place.levels, options);
+    if (row.under) indent = alignUnder(row.under, result[row.under.row], after[row.under.row], indent, options);
     after.push(indent);
     const content = row.text.slice(before[i].length);
     if (row.endsInString) return indent + content;
     return content === "" ? "" : indent + trimLineEnd(content);
-  });
+  };
+  rows.forEach((row, i) => result.push(indentRow(row, i)));
+  return result;
 }

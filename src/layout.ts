@@ -34,9 +34,15 @@ const CONTROL_FLOW = new Set([
   "if_statement", "for_statement", "while_statement", "do_while_statement", "foreach_statement", "switch_statement",
 ]);
 const BODIES = new Set(["block", "class_body"]);
-const COMMENTS = new Set(["line_comment", "block_comment", "doc_comment", "comment"]);
+/** Declarations that have their braces themselves, instead of in a body. */
+const BRACED = new Set(["enum_decl", "modifier_block"]);
+const COMMENTS = new Set(["line_comment", "block_comment", "autodoc_comment"]);
 /** Never placed here: the lexer finds directives, and their nodes reach into the next row. */
-const DIRECTIVE = "preprocessor_directive";
+const DIRECTIVES = new Set([
+  "preprocessor_directive",
+  // Since tree-sitter-pike 1.5.
+  "preproc_if", "preproc_branch", "preproc_endif", "preproc_define", "preproc_undef", "preproc_include",
+]);
 const CASE_LABELS = new Set(["case_clause", "default_clause"]);
 
 const CONDITION_LEVELS = 2;
@@ -95,7 +101,7 @@ class LayoutBuilder {
    * not start its row, its parts are still indented from `base`.
    */
   private statement(node: Node, base: Base): void {
-    if (node.type === DIRECTIVE) return;
+    if (DIRECTIVES.has(node.type)) return;
     const starts = this.startsRow(node);
     this.place(node, base);
     if (node.startPosition.row === node.endPosition.row) return;
@@ -105,7 +111,7 @@ class LayoutBuilder {
 
   /** Lay out a node that keeps its place, and whatever is well-formed inside it. */
   private kept(node: Node): void {
-    if (node.type === DIRECTIVE) return;
+    if (DIRECTIVES.has(node.type)) return;
     const row = node.startPosition.row;
     if (row === node.endPosition.row) return;
     this.parts(node, { row, levels: 0 });
@@ -115,7 +121,7 @@ class LayoutBuilder {
   private parts(node: Node, base: Base): void {
     if (isBroken(node)) for (const child of node.children) this.kept(child);
     else if (BODIES.has(node.type)) this.body(node, base);
-    else if (node.type === "enum_decl") this.enumeration(node, base);
+    else if (BRACED.has(node.type)) this.braced(node, base);
     else if (CONTROL_FLOW.has(node.type)) this.controlFlow(node, base);
     else if (node.type === "labeled_statement") for (const child of node.children) this.statement(child, base);
     else for (const child of node.children) this.part(node, child, base);
@@ -123,7 +129,10 @@ class LayoutBuilder {
 
   /** Look for bodies anywhere inside a declaration or an expression. */
   private part(parent: Node, child: Node, base: Base): void {
-    if (!BODIES.has(child.type)) {
+    if (CONTROL_FLOW.has(child.type) && this.startsRow(child)) {
+      // The argument of a macro.
+      this.kept(child);
+    } else if (!BODIES.has(child.type)) {
       if (child.startPosition.row !== child.endPosition.row) this.parts(child, base);
     } else if (parent.type.endsWith("_expr") || parent.type === "anon_class") {
       this.expressionBody(child, parent.startPosition.row);
@@ -150,7 +159,7 @@ class LayoutBuilder {
     const columns = new Set<number>();
     for (const child of node.children) {
       const start = this.rows[child.startPosition.row];
-      const isStatement = child.type !== "{" && child.type !== "}" && !COMMENTS.has(child.type) && child.type !== DIRECTIVE;
+      const isStatement = child.type !== "{" && child.type !== "}" && !COMMENTS.has(child.type) && !DIRECTIVES.has(child.type);
       if (isStatement && this.startsRow(child)) columns.add(start.column);
     }
     const isAligned = columns.size < 2 && [...columns].every((column) => column > this.rows[row].column);
@@ -161,7 +170,7 @@ class LayoutBuilder {
     }
   }
 
-  private enumeration(node: Node, base: Base): void {
+  private braced(node: Node, base: Base): void {
     const open = node.children.findIndex((child) => child.type === "{");
     node.children.forEach((child, i) => {
       if (child.type === "{" || child.type === "}") this.place(child, base);
@@ -186,13 +195,13 @@ class LayoutBuilder {
         inCondition = true;
       } else if (!child.isNamed) {
         this.place(child, owner);
-      } else if (child.type === DIRECTIVE) {
+      } else if (DIRECTIVES.has(child.type)) {
         return;
       } else if (COMMENTS.has(child.type)) {
-        const next = children.slice(i + 1).find((sibling) => !COMMENTS.has(sibling.type) && sibling.type !== DIRECTIVE);
+        const next = children.slice(i + 1).find((sibling) => !COMMENTS.has(sibling.type) && !DIRECTIVES.has(sibling.type));
         this.statement(child, next?.type === "else" ? owner : inside(owner));
       } else if (child.type === "block") {
-        this.place(child, base);
+        this.place(child, owner);
         if (node.type === "switch_statement") this.switchBody(child, base);
         else this.parts(child, owner);
       } else {
@@ -210,7 +219,7 @@ class LayoutBuilder {
   private openIf(body: Node | undefined, base: Base): Base | null {
     if (body === undefined || !CONTROL_FLOW.has(body.type) || body.type === "do_while_statement") return null;
     const own = this.startsRow(body) ? { row: body.startPosition.row, levels: 0 } : base;
-    const statements = body.namedChildren.filter((child) => !COMMENTS.has(child.type) && child.type !== DIRECTIVE);
+    const statements = body.namedChildren.filter((child) => !COMMENTS.has(child.type) && !DIRECTIVES.has(child.type));
     const inner = this.openIf(statements[statements.length - 1], own);
     if (inner !== null || body.type !== "if_statement") return inner;
     return body.children.some((child) => child.type === "else") ? null : own;

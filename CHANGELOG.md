@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Default mode changes only the blanks at the start and at the end of lines** ([#37](https://github.com/TheSmuks/pike-fmt/issues/37)).
   - Spacing inside a line is kept. Runs of spaces and tabs were collapsed, which flattened column alignment.
   - A line that continues a statement keeps its distance to the first line of that statement. Such lines were moved to a fixed indentation, which broke the alignment under brackets.
+  - A comment line aligned under a comment after code stays under it.
   - The body of a `lambda`, `catch` or `gauge` keeps its position when its statements line up to the right of the line it starts from. Otherwise it is indented as before.
   - Comments that span lines move with their first line.
   - `else` is no longer joined to the closing brace, and runs of blank lines are no longer shortened. Line numbers stay the same.

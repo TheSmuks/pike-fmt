@@ -76,7 +76,7 @@ pike-fmt -w .
 | Always | Only with `--operator-spacing` |
 |---|---|
 | Indents with 2 spaces | Puts spaces around operators: `x=1+2` → `x = 1 + 2` |
-| Moves the lines that continue a statement along with it, so aligned code stays aligned | Removes the space before call arguments: `f (x)` → `f(x)` |
+| Moves the lines that continue a statement along with it, so aligned code and comments stay aligned | Removes the space before call arguments: `f (x)` → `f(x)` |
 | Removes blanks at the ends of lines and blank lines at the end of the file | |
 
 Nothing else changes: spacing inside a line stays, in code and in `#define` lines, and no line is joined, split or removed.

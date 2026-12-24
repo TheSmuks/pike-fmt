@@ -83,6 +83,7 @@ tree-sitter-pike.wasm
 - Tests should be deterministic: no reliance on external services, wall-clock time, or random state
 - **Idempotency verification**: Formatting twice must produce identical output
 - **Parse correctness**: Formatted output must produce valid tree-sitter parse trees
+- **Two grammars**: CI builds the current tree-sitter-pike, while `dist/tree-sitter-pike.wasm`, which the npm package ships, is older and names some nodes differently (`preprocessor_directive` instead of `preproc_if`). Run the tests with both: they read `tree-sitter-pike.wasm` in the repository root
 
 ## Error Handling
 
