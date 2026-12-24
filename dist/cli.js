@@ -3411,6 +3411,58 @@ function sameTokens(before, after) {
   });
 }
 
+// src/text.ts
+function leadingBlanks(line) {
+  return line.match(/^[ \t]*/)?.[0] ?? "";
+}
+function trimBlanks(line) {
+  return line.replace(/^[ \t]+|[ \t]+$/g, "");
+}
+function trimLineEnd(line) {
+  const trimmed = line.replace(/[ \t]+$/, "");
+  return trimmed.endsWith("\\") ? line : trimmed;
+}
+function mapOutsideStrings(source, change) {
+  let result = "";
+  let at = 0;
+  for (const token of tokenize(source)) {
+    if (token.kind !== "string")
+      continue;
+    result += change(source.slice(at, token.start)) + source.slice(token.start, token.end);
+    at = token.end;
+  }
+  return result + change(source.slice(at));
+}
+function normalizeLineEndings(source) {
+  if (!source.includes(`\r
+`))
+    return { text: source, ending: `
+` };
+  let crlf = 0;
+  let lf = 0;
+  const text = mapOutsideStrings(source, (part) => part.replace(/\r?\n/g, (lineBreak) => {
+    if (lineBreak === `
+`)
+      lf++;
+    else
+      crlf++;
+    return `
+`;
+  }));
+  return { text, ending: crlf > lf ? `\r
+` : `
+` };
+}
+function restoreLineEndings(text, ending) {
+  if (ending === `
+`)
+    return text;
+  return mapOutsideStrings(text, (part) => part.replace(/\n/g, ending));
+}
+function asciiForParsing(source) {
+  return source.replace(/[^\x00-\x7f]/g, "x");
+}
+
 // src/formatter.ts
 var DEFAULT_OPTIONS = {
   tabSize: 2,
@@ -3525,10 +3577,10 @@ function collectCommentLayout(node, indents, lines) {
   const walk = (n) => {
     if (n.childCount === 0) {
       if (n.endPosition.row > n.startPosition.row) {
-        const starStyled = n.text.startsWith("/*") && (lines[n.startPosition.row + 1]?.trim().startsWith("*") ?? false);
+        const starStyled = n.text.startsWith("/*") && trimBlanks(lines[n.startPosition.row + 1] ?? "").startsWith("*");
         const base = indents.get(n.startPosition.row) ?? 0;
         for (let r = n.startPosition.row + 1;r <= n.endPosition.row; r++) {
-          if (starStyled && (lines[r]?.trim().startsWith("*") ?? false)) {
+          if (starStyled && trimBlanks(lines[r] ?? "").startsWith("*")) {
             starAlign.set(r, base + 1);
           } else {
             verbatim.add(r);
@@ -3557,6 +3609,10 @@ function formatUnguarded(source, opts, parser) {
   if (!parser) {
     throw new Error(" Pike formatter requires an initialized tree-sitter parser");
   }
+  const { text, ending } = normalizeLineEndings(source);
+  return restoreLineEndings(formatStable(text, options, parser), ending);
+}
+function formatStable(source, options, parser) {
   const first = formatOnce(source, options, parser);
   let result = first.result;
   if (!first.elseJoined)
@@ -3595,12 +3651,8 @@ function collectLiteralRows(source) {
   }
   return { opening, interior };
 }
-function trimLineEnd(line) {
-  const trimmed = line.trimEnd();
-  return trimmed.endsWith("\\") ? line : trimmed;
-}
 function formatOnce(source, options, parser) {
-  const tree = parser.parse(source);
+  const tree = parser.parse(asciiForParsing(source));
   if (!tree) {
     throw new Error("Parse failed: tree is null");
   }
@@ -3618,29 +3670,29 @@ function formatOnce(source, options, parser) {
     const originalLine = originalLines[i2];
     const starIndent = starAlign.get(i2);
     if (starIndent !== undefined) {
-      formattedLines.push(" ".repeat(starIndent) + originalLine.trim());
+      formattedLines.push(" ".repeat(starIndent) + trimBlanks(originalLine));
       continue;
     }
     if (verbatim.has(i2) || literalRows.interior.has(i2)) {
       formattedLines.push(originalLine);
       continue;
     }
-    const isBlank = originalLine.trim() === "";
+    const isBlank = trimBlanks(originalLine) === "";
     if (isBlank) {
       formattedLines.push("");
       continue;
     }
-    const originalIndent = originalLine.match(/^\s*/)?.[0] ?? "";
+    const originalIndent = leadingBlanks(originalLine);
     const content = originalLine.slice(originalIndent.length);
     let indent = indents.get(i2) ?? 0;
     const isContinuation = isContinuationLine(originalLines, i2);
     if (isContinuation) {
       indent = continuationIndent(originalLines, indents, options, i2);
     }
-    if (!isContinuation && indent > 0 && content.trimEnd().endsWith("{")) {
+    if (!isContinuation && indent > 0 && trimLineEnd(content).endsWith("{")) {
       indent = baseIndents.get(i2) ?? 0;
     }
-    if (content.trimStart().startsWith("#")) {
+    if (content.startsWith("#")) {
       indent = 0;
     }
     const newIndent = options.useTabs ? "\t".repeat(Math.round(indent / options.tabSize)) : " ".repeat(indent);
@@ -3673,7 +3725,7 @@ function normalizeOperatorSpacing(source, parser) {
 `);
   const resultLines = [];
   for (const line of lines) {
-    if (line.trim() === "") {
+    if (trimBlanks(line) === "") {
       resultLines.push(line);
       continue;
     }
@@ -3682,7 +3734,7 @@ function normalizeOperatorSpacing(source, parser) {
       resultLines.push(line);
       continue;
     }
-    const indent = line.match(/^\s*/)?.[0] ?? "";
+    const indent = leadingBlanks(line);
     const body2 = line.slice(indent.length);
     const tokens = tryGetTokens(body2, parser);
     if (tokens) {
@@ -3799,7 +3851,7 @@ function applyTokenSpacing(tokens) {
   out2 = out2.replace(/\[ /g, "[");
   out2 = out2.replace(/\. /g, ".");
   out2 = out2.replace(/  +/g, " ");
-  return out2.trim();
+  return trimBlanks(out2);
 }
 function findCommentStart(line) {
   let inString = false;
@@ -3904,8 +3956,8 @@ function joinElseLines(lines) {
   while (line < lines.length) {
     const current = lines[line] ?? "";
     const next = lines[line + 1] ?? "";
-    if (current.trim() === "}" && /^\s*else\b/.test(next)) {
-      result.push(`${current} ${next.trimStart()}`);
+    if (trimBlanks(current) === "}" && /^[ \t]*else\b/.test(next)) {
+      result.push(`${current} ${trimBlanks(next)}`);
       line += 2;
       joined = true;
       continue;
@@ -3918,13 +3970,13 @@ function joinElseLines(lines) {
 function isContinuationLine(lines, line) {
   if (line === 0)
     return false;
-  const current = (lines[line] ?? "").trimStart();
+  const current = trimBlanks(lines[line] ?? "");
   if (current === "" || /^[}\])]/.test(current))
     return false;
   let balance = 0;
   for (let i2 = line - 1;i2 >= 0; i2--) {
     const text = stripStringsAndComments(lines[i2] ?? "");
-    if (i2 === line - 1 && text.trimEnd().endsWith("{"))
+    if (i2 === line - 1 && trimBlanks(text).endsWith("{"))
       return false;
     balance += countChars(text, "(") + countChars(text, "[");
     balance -= countChars(text, ")") + countChars(text, "]");
@@ -3932,7 +3984,7 @@ function isContinuationLine(lines, line) {
       return true;
     if (balance < 0)
       return false;
-    if (text.trim() === "")
+    if (trimBlanks(text) === "")
       return false;
   }
   return false;
@@ -4013,7 +4065,7 @@ function computeSwitchBodyIndents(node, opts, baseIndent, lines, acc) {
   for (let line = node.startPosition.row;line <= node.endPosition.row; line++) {
     if (acc.indents.has(line))
       continue;
-    const trimmed = lines[line]?.trim() ?? "";
+    const trimmed = trimBlanks(lines[line] ?? "");
     const structural = line === node.startPosition.row || line === node.endPosition.row || trimmed === "{" || trimmed === "}";
     acc.indents.set(line, structural ? baseIndent : bodyIndent);
     acc.baseIndents.set(line, baseIndent);
@@ -4059,7 +4111,7 @@ function computeLineIndents(node, opts, baseIndent, lines, acc) {
       if (!indents.has(line)) {
         const isLastLine = line === endLine;
         const sourceLine = lines[line] ?? "";
-        const trimmed = sourceLine.trim();
+        const trimmed = trimBlanks(sourceLine);
         const isStructural = isLastLine || trimmed === "{" || /^(class|enum|void|int|string|float|mapping|array|multiset|object|mixed|function|program)\b/.test(trimmed);
         indents.set(line, isStructural ? baseIndent : newIndent);
         baseIndents.set(line, baseIndent);
@@ -4242,7 +4294,12 @@ function toFormatOpts(opts) {
     operatorSpacing: opts.operatorSpacing
   };
 }
+var BYTES = "latin1";
 function formatSource(source, opts, name2) {
+  if (source.includes("\x00")) {
+    console.error(`skipped: ${name2}: contains NUL bytes, so it is not text in a supported encoding`);
+    return source;
+  }
   const report = formatWithReport(source, toFormatOpts(opts), parser);
   if (report.refused) {
     console.error(`warning: ${name2}: left unchanged, because formatting would have changed its tokens. This is a defect in pike-fmt, please report it: https://github.com/TheSmuks/pike-fmt/issues`);
@@ -4326,13 +4383,13 @@ function findPikeFiles(dirPath) {
 }
 function processFile(filePath, opts) {
   try {
-    const original = fs2.readFileSync(filePath, "utf8");
+    const original = fs2.readFileSync(filePath, BYTES);
     const formatted = formatSource(original, opts, filePath);
     const changed = original !== formatted;
     if (opts.diff) {
-      const diff = simpleDiff(filePath, original, formatted);
+      const diff = simpleDiff(Buffer.from(filePath).toString(BYTES), original, formatted);
       if (diff)
-        process.stdout.write(diff);
+        process.stdout.write(Buffer.from(diff, BYTES));
     }
     if (opts.list) {
       if (changed)
@@ -4341,11 +4398,11 @@ function processFile(filePath, opts) {
     } else if (opts.write) {
       if (changed) {
         const tmpPath = filePath + ".pike-fmt-tmp";
-        fs2.writeFileSync(tmpPath, formatted, "utf8");
+        fs2.writeFileSync(tmpPath, formatted, BYTES);
         fs2.renameSync(tmpPath, filePath);
       }
     } else if (!opts.check) {
-      process.stdout.write(formatted);
+      process.stdout.write(Buffer.from(formatted, BYTES));
     }
     return changed ? "changed" : "unchanged";
   } catch (err2) {
@@ -4357,18 +4414,13 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   await initParser(opts.wasmPath);
   if (opts.inputPaths.length === 0) {
-    const source = await new Promise((resolve, reject) => {
-      let data = "";
-      process.stdin.setEncoding("utf8");
-      process.stdin.on("data", (chunk) => {
-        data += chunk;
-      });
-      process.stdin.on("end", () => resolve(data));
-      process.stdin.on("error", reject);
-    });
+    const chunks = [];
+    for await (const chunk of process.stdin)
+      chunks.push(chunk);
+    const source = Buffer.concat(chunks).toString(BYTES);
     try {
       const formatted = formatSource(source, opts, "standard input");
-      process.stdout.write(formatted);
+      process.stdout.write(Buffer.from(formatted, BYTES));
       process.exit(0);
     } catch (err2) {
       console.error(`error: parse failed: ${err2.message}`);

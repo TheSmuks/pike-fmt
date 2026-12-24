@@ -1,3 +1,5 @@
+import { leadingBlanks } from "./text";
+
 /**
  * Compute minimal TextEdit[] for LSP integration.
  *
@@ -27,8 +29,8 @@ export function computeIndentEdits(
     const origLine = origLines[i] ?? "";
     const fmtLine = fmtLines[i] ?? "";
 
-    const origIndent = origLine.match(/^\s*/)?.[0] ?? "";
-    const fmtIndent = fmtLine.match(/^\s*/)?.[0] ?? "";
+    const origIndent = leadingBlanks(origLine);
+    const fmtIndent = leadingBlanks(fmtLine);
 
     if (origIndent !== fmtIndent) {
       edits.push({

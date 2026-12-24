@@ -243,8 +243,20 @@ function toFormatOpts(opts: CliOpts): FormatOptions {
   };
 }
 
-/** Format one source; `name` is what a warning calls it. */
+/**
+ * How file contents are read and written: one character per byte. The
+ * formatter moves only ASCII blanks, so every other byte survives in any
+ * encoding that extends ASCII. Pike source is ISO-8859-1 unless `#charset`
+ * says otherwise; decoding it as UTF-8 destroyed bytes.
+ */
+const BYTES = "latin1";
+
+/** Format one source; `name` is what a message calls it. */
 function formatSource(source: string, opts: CliOpts, name: string): string {
+  if (source.includes("\0")) {
+    console.error(`skipped: ${name}: contains NUL bytes, so it is not text in a supported encoding`);
+    return source;
+  }
   const report = formatWithReport(source, toFormatOpts(opts), parser);
   if (report.refused) {
     console.error(
@@ -358,13 +370,14 @@ function findPikeFiles(dirPath: string): string[] {
 
 function processFile(filePath: string, opts: CliOpts): "changed" | "unchanged" | "error" {
   try {
-    const original = fs.readFileSync(filePath, "utf8");
+    const original = fs.readFileSync(filePath, BYTES);
     const formatted = formatSource(original, opts, filePath);
     const changed = original !== formatted;
 
     if (opts.diff) {
-      const diff = simpleDiff(filePath, original, formatted);
-      if (diff) process.stdout.write(diff);
+      // The name is UTF-8 and the contents are bytes; bring both to bytes.
+      const diff = simpleDiff(Buffer.from(filePath).toString(BYTES), original, formatted);
+      if (diff) process.stdout.write(Buffer.from(diff, BYTES));
     }
 
     if (opts.list) {
@@ -372,11 +385,11 @@ function processFile(filePath: string, opts: CliOpts): "changed" | "unchanged" |
     } else if (opts.write) {
       if (changed) {
         const tmpPath = filePath + ".pike-fmt-tmp";
-        fs.writeFileSync(tmpPath, formatted, "utf8");
+        fs.writeFileSync(tmpPath, formatted, BYTES);
         fs.renameSync(tmpPath, filePath);
       }
     } else if (!opts.check) {
-      process.stdout.write(formatted);
+      process.stdout.write(Buffer.from(formatted, BYTES));
     }
 
     return changed ? "changed" : "unchanged";
@@ -396,17 +409,13 @@ async function main(): Promise<void> {
 
   // Stdin mode
   if (opts.inputPaths.length === 0) {
-    const source = await new Promise<string>((resolve, reject) => {
-      let data = "";
-      process.stdin.setEncoding("utf8");
-      process.stdin.on("data", (chunk) => { data += chunk; });
-      process.stdin.on("end", () => resolve(data));
-      process.stdin.on("error", reject);
-    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    const source = Buffer.concat(chunks).toString(BYTES);
 
     try {
       const formatted = formatSource(source, opts, "standard input");
-      process.stdout.write(formatted);
+      process.stdout.write(Buffer.from(formatted, BYTES));
       process.exit(0);
     } catch (err) {
       console.error(`error: parse failed: ${(err as Error).message}`);

@@ -19,6 +19,7 @@
 - **One style, no debates.** Two-space indentation, the convention of Pike's own library.
 - **Safe to run again.** Formatting a formatted file changes nothing.
 - **Never changes your code.** Every result is checked token by token against the input. If anything but whitespace differs, the file is left as it was and you get a warning.
+- **Keeps your encoding and line endings.** Latin-1, UTF-8 and CRLF files stay what they are.
 - **Works on whole folders.** Point it at a directory and it finds the Pike files.
 - **No Pike needed.** It runs on Node.js and brings its own parser.
 
@@ -77,6 +78,10 @@ pike-fmt -w .
 | Joins `else` to the closing brace: `} else {` | Removes the space before call arguments: `f (x)` → `f(x)` |
 | Removes trailing spaces and collapses repeated ones | |
 | Shortens long runs of blank lines | |
+
+A file keeps the line ending it uses, LF or CRLF. If it mixes them, every line gets the more common one, except line breaks inside strings.
+
+Files are read and written byte by byte, so any encoding that extends ASCII works, whatever `#charset` says. Files with NUL bytes, such as UTF-16, are skipped with a message.
 
 Text inside strings and comments is kept. The opening brace stays on the line where you put it.
 
