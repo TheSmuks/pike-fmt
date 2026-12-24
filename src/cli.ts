@@ -10,7 +10,7 @@
  *   --tab-size <n>       Number of spaces per indent level (default: 2)
  *   --use-tabs           Use tab characters instead of spaces
  *   --no-final-newline   Do not ensure file ends with newline
- *   --check              Check if file needs formatting, exit non-zero if so
+ *   --check              Name files that need formatting, exit non-zero if any
  *   --diff               Show unified diff of changes
  *   --list               List files that would be changed
  *   --operator-spacing   Also put blanks around operators and after commas
@@ -21,7 +21,7 @@
  *
  * Exit codes:
  *   0  Success (formatted output written, or already formatted with --check)
- *   1  Error (parse failure, I/O error)
+ *   1  Error (I/O error), or formatting needed (with --check)
  *   2  Invalid arguments
  */
 
@@ -29,7 +29,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Parser } from "web-tree-sitter";
-import { formatWithReport, FormatOptions, DEFAULT_OPTIONS } from "./formatter";
+import { formatWithReport, FormatOptions, FormatReport, DEFAULT_OPTIONS } from "./formatter";
 
 /**
  * Directory of the running script, resolved at runtime.
@@ -145,7 +145,7 @@ Options:
   --tab-size <n>       Number of spaces per indent level (default: 2)
   --use-tabs           Use tab characters instead of spaces
   --no-final-newline   Do not ensure file ends with newline
-  --check              Check if file needs formatting, exit non-zero if so
+  --check              Name files that need formatting, exit non-zero if any
   --diff               Show unified diff of changes
   --list               List files that would be changed
   --operator-spacing   Also put blanks around operators and after commas
@@ -156,7 +156,7 @@ Options:
 
 Exit codes:
   0  Success — formatted output written to stdout, or file is formatted (--check)
-  1  Error — parse failure, I/O error, or formatting needed (with --check)
+  1  Error — I/O error, or formatting needed (with --check)
   2  Invalid arguments
 Supported file extensions: .pike, .lpc, .pmod
 `);
@@ -253,10 +253,10 @@ function toFormatOpts(opts: CliOpts): FormatOptions {
 const BYTES = "latin1";
 
 /** Format one source; `name` is what a message calls it. */
-function formatSource(source: string, opts: CliOpts, name: string): string {
+function formatSource(source: string, opts: CliOpts, name: string): Pick<FormatReport, "text" | "hasParseErrors"> {
   if (source.includes("\0")) {
     console.error(`skipped: ${name}: contains NUL bytes, so it is not text in a supported encoding`);
-    return source;
+    return { text: source, hasParseErrors: false };
   }
   const report = formatWithReport(source, toFormatOpts(opts), parser);
   if (report.refused) {
@@ -265,7 +265,7 @@ function formatSource(source: string, opts: CliOpts, name: string): string {
         "This is a defect in pike-fmt, please report it: https://github.com/TheSmuks/pike-fmt/issues",
     );
   }
-  return report.text;
+  return report;
 }
 
 // ---------------------------------------------------------------------------
@@ -369,10 +369,16 @@ function findPikeFiles(dirPath: string): string[] {
   return results;
 }
 
-function processFile(filePath: string, opts: CliOpts): "changed" | "unchanged" | "error" {
+interface FileResult {
+  readonly changed: boolean;
+  readonly hasParseErrors: boolean;
+}
+
+/** Format one file as the options say. Returns null when it could not be read or written. */
+function processFile(filePath: string, opts: CliOpts): FileResult | null {
   try {
     const original = fs.readFileSync(filePath, BYTES);
-    const formatted = formatSource(original, opts, filePath);
+    const { text: formatted, hasParseErrors } = formatSource(original, opts, filePath);
     const changed = original !== formatted;
 
     if (opts.diff) {
@@ -393,10 +399,10 @@ function processFile(filePath: string, opts: CliOpts): "changed" | "unchanged" |
       process.stdout.write(Buffer.from(formatted, BYTES));
     }
 
-    return changed ? "changed" : "unchanged";
+    return { changed, hasParseErrors };
   } catch (err) {
     console.error(`error: ${filePath}: ${(err as Error).message}`);
-    return "error";
+    return null;
   }
 }
 
@@ -415,11 +421,11 @@ async function main(): Promise<void> {
     const source = Buffer.concat(chunks).toString(BYTES);
 
     try {
-      const formatted = formatSource(source, opts, "standard input");
+      const { text: formatted } = formatSource(source, opts, "standard input");
       process.stdout.write(Buffer.from(formatted, BYTES));
       process.exit(0);
     } catch (err) {
-      console.error(`error: parse failed: ${(err as Error).message}`);
+      console.error(`error: ${(err as Error).message}`);
       process.exit(1);
     }
   }
@@ -442,20 +448,21 @@ async function main(): Promise<void> {
 
   allFiles.sort();
 
-  let anyChanged = false;
-  let anyError = false;
+  const results = allFiles.map((file) => ({ file, result: processFile(file, opts) }));
+  const anyError = results.some(({ result }) => result === null);
+  if (!opts.check) process.exit(anyError ? 1 : 0);
 
-  for (const file of allFiles) {
-    const result = processFile(file, opts);
-    if (result === "changed") anyChanged = true;
-    if (result === "error") anyError = true;
-  }
+  const changed = results.filter(({ result }) => result?.changed).map(({ file }) => file);
+  const unparsed = results.filter(({ result }) => result?.hasParseErrors).map(({ file }) => file);
+  // On stderr, so that the output of --list and --diff stays usable.
+  printGroup("needs formatting", changed);
+  printGroup("not parsed completely (a syntax error, or a macro used as syntax)", unparsed);
+  // A parse error does not fail the check: half-written code can be formatted too.
+  process.exit(anyError || changed.length > 0 ? 1 : 0);
+}
 
-  if (opts.check) {
-    process.exit(anyError ? 1 : anyChanged ? 1 : 0);
-  } else {
-    process.exit(anyError ? 1 : 0);
-  }
+function printGroup(title: string, files: readonly string[]): void {
+  if (files.length > 0) console.error([`${title}:`, ...files.map((file) => `  ${file}`)].join("\n"));
 }
 
 main().catch((err) => {

@@ -40,24 +40,30 @@ export interface FormatReport {
   readonly text: string;
   /** Formatting would have changed a token (a defect in pike-fmt), so nothing was changed. */
   readonly refused: boolean;
+  /**
+   * The parser did not understand all of the source: a syntax error, or a macro
+   * used as syntax. The lines around it kept their indentation.
+   */
+  readonly hasParseErrors: boolean;
 }
 
 /**
  * Accept formatted text only when it has the tokens of the input. Checked on
  * every run, because a formatter defect here changes what a program does.
  */
-export function guardTokens(source: string, formatted: string): FormatReport {
+export function guardTokens(source: string, formatted: string): Pick<FormatReport, "text" | "refused"> {
   if (sameTokens(source, formatted)) return { text: formatted, refused: false };
   return { text: source, refused: true };
 }
 
-/** Format Pike source and report whether the token guard refused the result. */
+/** Format Pike source and report what the caller should know about the result. */
 export function formatWithReport(
   source: string,
   opts: Partial<FormatOptions> = {},
   parser?: Parser,
 ): FormatReport {
-  return guardTokens(source, formatUnguarded(source, opts, parser));
+  const { formatted, hasParseErrors } = formatUnguarded(source, opts, parser);
+  return { ...guardTokens(source, formatted), hasParseErrors };
 }
 
 /**
@@ -73,7 +79,11 @@ export function format(
 }
 
 /** Format without the token guard. */
-function formatUnguarded(source: string, opts: Partial<FormatOptions>, parser?: Parser): string {
+function formatUnguarded(
+  source: string,
+  opts: Partial<FormatOptions>,
+  parser?: Parser,
+): { formatted: string; hasParseErrors: boolean } {
   const options = { ...DEFAULT_OPTIONS, ...opts };
   if (!parser) {
     throw new Error("Pike formatter requires an initialized tree-sitter parser");
@@ -89,7 +99,7 @@ function formatUnguarded(source: string, opts: Partial<FormatOptions>, parser?: 
     const indented = indentRows(rows, tree.rootNode, options);
     const isEndKept = endsInsideToken(text) || rows[rows.length - 1].isOff;
     const formatted = isEndKept ? indented.join("\n") : endFile(indented, options.insertFinalNewline);
-    return restoreLineEndings(formatted, ending);
+    return { formatted: restoreLineEndings(formatted, ending), hasParseErrors: tree.rootNode.hasError };
   } finally {
     // Trees hold WASM memory that is not garbage-collected.
     tree.delete();
