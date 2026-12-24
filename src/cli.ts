@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /**
  * pike-fmt CLI — Standalone Pike source code formatter.
  *
@@ -16,6 +17,7 @@
  *   -w, --write          Write formatted output back to file (in-place)
  *   --wasm-path <path>   Path to tree-sitter-pike.wasm (or set PIKE_FMT_WASM env var)
  *   --help               Show this help message
+ *   --version            Show the version
  *
  * Exit codes:
  *   0  Success (formatted output written, or already formatted with --check)
@@ -109,6 +111,9 @@ function parseArgs(argv: string[]): CliOpts {
       case "--help":
         printHelp();
         process.exit(0);
+      case "--version":
+        console.log(getVersion());
+        process.exit(0);
       default:
         if (arg.startsWith("-")) {
           console.error(`error: unknown option: ${arg}`);
@@ -146,6 +151,7 @@ Options:
   -w, --write          Write formatted output back to file (in-place)
   --wasm-path <path>   Path to tree-sitter-pike.wasm (or set PIKE_FMT_WASM env var)
   --help               Show this help message
+  --version            Show the version
 
 Exit codes:
   0  Success — formatted output written to stdout, or file is formatted (--check)

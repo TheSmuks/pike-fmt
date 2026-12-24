@@ -11,13 +11,17 @@
  * 2. web-tree-sitter.wasm is loaded at runtime from alongside dist/cli.js and
  *    must therefore be copied into dist/ by the build and published with it.
  *
+ * 3. dist/cli.js had no `#!/usr/bin/env node` line, so the command npm installs
+ *    was run by the shell as a shell script and did not start. Only the `bin`
+ *    entry of an installed tarball shows this; `node dist/cli.js` hides it.
+ *
  * The CLI is run from an unrelated working directory with no PIKE_FMT_WASM and
  * no --wasm-path: that is the path a plain `npm i -g pike-fmt` user takes.
  */
 
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -64,5 +68,63 @@ describe.skipIf(!distBuilt)("packaged CLI: asset resolution", () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(`pike-fmt ${pkg.version}`);
+  });
+});
+
+describe.skipIf(!distBuilt)("packaged CLI: installed command", () => {
+  const pkg = require(join(repoRoot, "package.json"));
+  let project = "";
+
+  /** Run npm and fail with its own output, so a packing error is not mistaken for a CLI error. */
+  function npm(args: string[], cwd: string): string {
+    const result = spawnSync("npm", args, { cwd, encoding: "utf-8" });
+    if (result.status !== 0) throw new Error(`npm ${args.join(" ")} failed:\n${result.stderr}`);
+    return result.stdout;
+  }
+
+  beforeAll(() => {
+    project = mkdtempSync(join(tmpdir(), "pike-fmt-install-"));
+    const [{ filename }] = JSON.parse(npm(["pack", "--json", "--pack-destination", project], repoRoot));
+    // web-tree-sitter comes from this checkout, so the install needs no network.
+    writeFileSync(join(project, "package.json"), JSON.stringify({
+      private: true,
+      dependencies: {
+        "pike-fmt": `file:${filename}`,
+        "web-tree-sitter": `file:${join(repoRoot, "node_modules", "web-tree-sitter")}`,
+      },
+    }));
+    npm(["install", "--offline", "--no-audit", "--no-fund"], project);
+  }, 60_000);
+
+  afterAll(() => {
+    rmSync(project, { recursive: true, force: true });
+  });
+
+  /** Run the command npm linked, exactly as a shell or an npm script would. */
+  function runInstalled(args: string[], input = "") {
+    const env = { ...process.env };
+    delete env.PIKE_FMT_WASM;
+    return spawnSync(join(project, "node_modules", ".bin", "pike-fmt"), args, {
+      input,
+      encoding: "utf-8",
+      cwd: project,
+      env,
+    });
+  }
+
+  test("starts and reports its version", () => {
+    const result = runInstalled(["--version"]);
+
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toBe(`${pkg.version}\n`);
+    expect(result.status).toBe(0);
+  });
+
+  test("formats standard input", () => {
+    const result = runInstalled([], "int main() {\n      return 1;\n}\n");
+
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toBe("int main() {\n  return 1;\n}\n");
+    expect(result.status).toBe(0);
   });
 });
