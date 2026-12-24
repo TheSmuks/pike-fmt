@@ -13,6 +13,8 @@ export interface Row {
   readonly endsInString: boolean;
   /** The first thing on this row is a directive. */
   readonly isDirective: boolean;
+  /** Between `// pike-fmt: off` and `// pike-fmt: on`, so it stays as it is. */
+  readonly isOff: boolean;
   /** The comment after code on an earlier row that the comment on this row is aligned under. */
   readonly under: TrailingComment | null;
 }
@@ -23,6 +25,9 @@ export interface TrailingComment {
   readonly length: number;
 }
 
+/** A line comment that switches formatting off or on. */
+const SWITCH = /^\/\/[ \t]*pike-fmt:[ \t]*(off|on)[ \t]*$/;
+
 /** Split a source with LF line endings into rows. */
 export function readRows(source: string): Row[] {
   const lines = source.split("\n");
@@ -32,6 +37,7 @@ export function readRows(source: string): Row[] {
     tokenRow: row,
     endsInString: false,
     isDirective: false,
+    isOff: false,
     under: null as TrailingComment | null,
   }));
 
@@ -39,6 +45,11 @@ export function readRows(source: string): Row[] {
   let rowStart = 0;
   // The last comment after code, while the rows after it are comments in the same column.
   let trailing: (TrailingComment & { column: number; lastRow: number }) | null = null;
+  // First row after the last `off`, while there is no `on`.
+  let offFrom = -1;
+  const switchOff = (end: number): void => {
+    for (let r = offFrom; r >= 0 && r < end; r++) rows[r].isOff = true;
+  };
   for (const token of tokenize(source)) {
     while (rowStart + lines[row].length < token.start) rowStart += lines[row++].length + 1;
     if (token.kind === "directive" && token.start === rowStart + leadingBlanks(lines[row]).length) {
@@ -54,6 +65,12 @@ export function readRows(source: string): Row[] {
         trailing.lastRow = row;
       }
     }
+    const change = token.kind === "comment" ? SWITCH.exec(source.slice(token.start, token.end)) : null;
+    if (change?.[1] === "off" && offFrom < 0) offFrom = row + 1;
+    if (change?.[1] === "on") {
+      switchOff(row);
+      offFrom = -1;
+    }
     const tokenRow = row;
     while (rowStart + lines[row].length < token.end) {
       rows[row].endsInString = token.kind === "string";
@@ -62,5 +79,6 @@ export function readRows(source: string): Row[] {
       rows[row].tokenRow = tokenRow;
     }
   }
+  switchOff(rows.length);
   return rows;
 }

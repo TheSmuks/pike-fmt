@@ -3702,48 +3702,6 @@ function asciiForParsing(source) {
   return source.replace(/[^\x00-\x7f]/g, "x");
 }
 
-// src/rows.ts
-function readRows(source) {
-  const lines = source.split(`
-`);
-  const rows = lines.map((text, row2) => ({
-    text,
-    inside: null,
-    tokenRow: row2,
-    endsInString: false,
-    isDirective: false,
-    under: null
-  }));
-  let row = 0;
-  let rowStart = 0;
-  let trailing = null;
-  for (const token of tokenize(source)) {
-    while (rowStart + lines[row].length < token.start)
-      rowStart += lines[row++].length + 1;
-    if (token.kind === "directive" && token.start === rowStart + leadingBlanks(lines[row]).length) {
-      rows[row].isDirective = true;
-    }
-    if (source.startsWith("//", token.start) && token.kind === "comment") {
-      const before = lines[row].slice(0, token.start - rowStart);
-      const column = widthOf(before);
-      if (before !== leadingBlanks(before)) {
-        trailing = { row, length: trimLineEnd(lines[row]).length - before.length, column, lastRow: row };
-      } else if (trailing?.lastRow === row - 1 && trailing.column === column) {
-        rows[row].under = trailing;
-        trailing.lastRow = row;
-      }
-    }
-    const tokenRow = row;
-    while (rowStart + lines[row].length < token.end) {
-      rows[row].endsInString = token.kind === "string";
-      rowStart += lines[row++].length + 1;
-      rows[row].inside = token.kind;
-      rows[row].tokenRow = tokenRow;
-    }
-  }
-  return rows;
-}
-
 // src/indent.ts
 function levelsOf(count, options) {
   return options.useTabs ? "\t".repeat(count) : " ".repeat(count * options.tabSize);
@@ -3771,8 +3729,7 @@ function placeOf(row, places, index) {
     return { row: -1, levels: 0 };
   return places[index] ?? { row: -1, levels: "keep" };
 }
-function indentRows(source, root, options) {
-  const rows = readRows(source);
+function indentRows(rows, root, options) {
   const before = rows.map((row) => leadingBlanks(row.text));
   const places = layOut(root, rows.map((row, i2) => ({
     blanks: before[i2].length,
@@ -3782,7 +3739,7 @@ function indentRows(source, root, options) {
   const after = [];
   const result = [];
   const indentRow = (row, i2) => {
-    if (row.inside === "string") {
+    if (row.inside === "string" || row.isOff) {
       after.push(before[i2]);
       return row.text;
     }
@@ -3804,6 +3761,63 @@ function indentRows(source, root, options) {
   };
   rows.forEach((row, i2) => result.push(indentRow(row, i2)));
   return result;
+}
+
+// src/rows.ts
+var SWITCH = /^\/\/[ \t]*pike-fmt:[ \t]*(off|on)[ \t]*$/;
+function readRows(source) {
+  const lines = source.split(`
+`);
+  const rows = lines.map((text, row2) => ({
+    text,
+    inside: null,
+    tokenRow: row2,
+    endsInString: false,
+    isDirective: false,
+    isOff: false,
+    under: null
+  }));
+  let row = 0;
+  let rowStart = 0;
+  let trailing = null;
+  let offFrom = -1;
+  const switchOff = (end) => {
+    for (let r = offFrom;r >= 0 && r < end; r++)
+      rows[r].isOff = true;
+  };
+  for (const token of tokenize(source)) {
+    while (rowStart + lines[row].length < token.start)
+      rowStart += lines[row++].length + 1;
+    if (token.kind === "directive" && token.start === rowStart + leadingBlanks(lines[row]).length) {
+      rows[row].isDirective = true;
+    }
+    if (source.startsWith("//", token.start) && token.kind === "comment") {
+      const before = lines[row].slice(0, token.start - rowStart);
+      const column = widthOf(before);
+      if (before !== leadingBlanks(before)) {
+        trailing = { row, length: trimLineEnd(lines[row]).length - before.length, column, lastRow: row };
+      } else if (trailing?.lastRow === row - 1 && trailing.column === column) {
+        rows[row].under = trailing;
+        trailing.lastRow = row;
+      }
+    }
+    const change = token.kind === "comment" ? SWITCH.exec(source.slice(token.start, token.end)) : null;
+    if (change?.[1] === "off" && offFrom < 0)
+      offFrom = row + 1;
+    if (change?.[1] === "on") {
+      switchOff(row);
+      offFrom = -1;
+    }
+    const tokenRow = row;
+    while (rowStart + lines[row].length < token.end) {
+      rows[row].endsInString = token.kind === "string";
+      rowStart += lines[row++].length + 1;
+      rows[row].inside = token.kind;
+      rows[row].tokenRow = tokenRow;
+    }
+  }
+  switchOff(rows.length);
+  return rows;
 }
 
 // src/formatter.ts
@@ -3832,9 +3846,11 @@ function formatUnguarded(source, opts, parser) {
     throw new Error("Parse failed: tree is null");
   }
   try {
-    const rows = indentRows(text, tree.rootNode, options);
-    const formatted = endsInsideToken(text) ? rows.join(`
-`) : endFile(rows, options.insertFinalNewline);
+    const rows = readRows(text);
+    const indented = indentRows(rows, tree.rootNode, options);
+    const isEndKept = endsInsideToken(text) || rows[rows.length - 1].isOff;
+    const formatted = isEndKept ? indented.join(`
+`) : endFile(indented, options.insertFinalNewline);
     const spaced = options.operatorSpacing ? normalizeOperatorSpacing(formatted, parser) : formatted;
     return restoreLineEndings(spaced, ending);
   } finally {

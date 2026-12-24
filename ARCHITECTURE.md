@@ -25,7 +25,7 @@ Entry points and options:
 
 ### `src/layout.ts`, `src/indent.ts`, `src/rows.ts`
 
-`layOut(root, rows)` walks the tree once and gives each row a place relative to an earlier row: a number of levels, or "keep the distance". A row that starts a statement, a declaration, a brace or a label gets levels; every other row keeps its distance. `indentRows()` turns the places into text, and `readRows()` tells it from the lexer which rows start inside a string, a comment or a directive.
+`layOut(root, rows)` walks the tree once and gives each row a place relative to an earlier row: a number of levels, or "keep the distance". A row that starts a statement, a declaration, a brace or a label gets levels; every other row keeps its distance. `indentRows()` turns the places into text, and `readRows()` tells it from the lexer which rows start inside a string, a comment or a directive, and which are between `// pike-fmt: off` and `on`.
 
 **Invariants:**
 - Rows map one to one from input to output. Nothing is joined, split or removed, except blank lines at the end of the file.
@@ -74,7 +74,7 @@ src/
   formatter.ts       # Entry points, options and the token guard
   layout.ts          # Where each row belongs, from the parse tree
   indent.ts          # Indentation and trailing blanks, from the layout
-  rows.ts            # Which rows start inside a string, comment or directive
+  rows.ts            # Which rows start inside a string, comment or directive, or in an off region
   lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
   text.ts            # Blanks and line endings
   cli.ts             # CLI entry point (args, file I/O, modes)
@@ -84,6 +84,7 @@ tests/
   diff.test.ts       # Unit tests for diff utilities
   tokens.test.ts     # Lexer, token guard, string contents
   alignment.test.ts  # What default mode changes and what it keeps
+  regions.test.ts    # pike-fmt: off and on
   bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
