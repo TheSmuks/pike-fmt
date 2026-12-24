@@ -20,6 +20,14 @@
 
 import { Parser, Node } from "web-tree-sitter";
 import { sameTokens, tokenize } from "./lexer";
+import {
+  asciiForParsing,
+  leadingBlanks,
+  normalizeLineEndings,
+  restoreLineEndings,
+  trimBlanks,
+  trimLineEnd,
+} from "./text";
 
 export interface FormatOptions {
   /** Number of spaces per indentation level. Default: 2 */
@@ -217,10 +225,10 @@ function collectCommentLayout(
         // so their layout is preserved.
         const starStyled =
           n.text.startsWith("/*") &&
-          (lines[n.startPosition.row + 1]?.trim().startsWith("*") ?? false);
+          (trimBlanks(lines[n.startPosition.row + 1] ?? "").startsWith("*"));
         const base = indents.get(n.startPosition.row) ?? 0;
         for (let r = n.startPosition.row + 1; r <= n.endPosition.row; r++) {
-          if (starStyled && (lines[r]?.trim().startsWith("*") ?? false)) {
+          if (starStyled && trimBlanks(lines[r] ?? "").startsWith("*")) {
             starAlign.set(r, base + 1);
           } else {
             verbatim.add(r);
@@ -306,6 +314,12 @@ function formatUnguarded(
     throw new Error(" Pike formatter requires an initialized tree-sitter parser");
   }
 
+  const { text, ending } = normalizeLineEndings(source);
+  return restoreLineEndings(formatStable(text, options, parser), ending);
+}
+
+/** Run {@link formatOnce} until its result no longer changes. */
+function formatStable(source: string, options: FormatOptions, parser: Parser): string {
   const first = formatOnce(source, options, parser);
   let result = first.result;
 
@@ -353,15 +367,6 @@ function collectLiteralRows(source: string): { opening: Set<number>; interior: S
 }
 
 /**
- * Remove trailing whitespace, except after a backslash: `\` followed by a blank
- * is not a continuation, and without the blank it would swallow the next line.
- */
-function trimLineEnd(line: string): string {
-  const trimmed = line.trimEnd();
-  return trimmed.endsWith("\\") ? line : trimmed;
-}
-
-/**
  * A single formatting pass: indentation + whitespace normalization, same-line
  * `else` joining, and optional operator spacing.
  */
@@ -370,7 +375,7 @@ function formatOnce(
   options: FormatOptions,
   parser: Parser,
 ): { result: string; elseJoined: boolean } {
-  const tree = parser.parse(source);
+  const tree = parser.parse(asciiForParsing(source));
   if (!tree) {
     throw new Error("Parse failed: tree is null");
   }
@@ -405,7 +410,7 @@ function formatOnce(
     // `*`-aligned block-comment continuation: realign under the opening `/*`.
     const starIndent = starAlign.get(i);
     if (starIndent !== undefined) {
-      formattedLines.push(" ".repeat(starIndent) + originalLine.trim());
+      formattedLines.push(" ".repeat(starIndent) + trimBlanks(originalLine));
       continue;
     }
 
@@ -417,7 +422,7 @@ function formatOnce(
     }
 
     // Detect blank lines BEFORE applying indentation
-    const isBlank = originalLine.trim() === "";
+    const isBlank = trimBlanks(originalLine) === "";
 
     // Blank lines stay blank (no indentation added)
     if (isBlank) {
@@ -425,7 +430,7 @@ function formatOnce(
       continue;
     }
 
-    const originalIndent = originalLine.match(/^\s*/)?.[0] ?? "";
+    const originalIndent = leadingBlanks(originalLine);
     const content = originalLine.slice(originalIndent.length);
 
     let indent = indents.get(i) ?? 0;
@@ -437,11 +442,11 @@ function formatOnce(
 
     // Pike convention: opening brace `{` stays on same line as the statement
     // header. Continuation lines such as `b) {` keep continuation indent.
-    if (!isContinuation && indent > 0 && content.trimEnd().endsWith("{")) {
+    if (!isContinuation && indent > 0 && trimLineEnd(content).endsWith("{")) {
       indent = baseIndents.get(i) ?? 0;
     }
     // Pike convention: preprocessor directives always at column 0
-    if (content.trimStart().startsWith("#")) {
+    if (content.startsWith("#")) {
       indent = 0;
     }
 
@@ -503,7 +508,7 @@ function normalizeOperatorSpacing(source: string, parser: Parser): string {
 
   for (const line of lines) {
     // Skip blank lines
-    if (line.trim() === "") {
+    if (trimBlanks(line) === "") {
       resultLines.push(line);
       continue;
     }
@@ -518,7 +523,7 @@ function normalizeOperatorSpacing(source: string, parser: Parser): string {
     // Tree-sitter tokens carry no leading whitespace, so capture the line's
     // indentation and re-apply it to the normalized result. Without this the
     // rebuilt line would lose its indent (operator-bearing lines only).
-    const indent = line.match(/^\s*/)?.[0] ?? "";
+    const indent = leadingBlanks(line);
     const body = line.slice(indent.length);
 
     // Try to parse the line and normalize spacing
@@ -688,7 +693,7 @@ function applyTokenSpacing(tokens: string[]): string {
   out = out.replace(/\. /g, ".");
   out = out.replace(/  +/g, " ");
 
-  return out.trim();
+  return trimBlanks(out);
 }
 
 // ---------------------------------------------------------------------------
@@ -851,8 +856,8 @@ function joinElseLines(lines: string[]): { lines: string[]; joined: boolean } {
   while (line < lines.length) {
     const current = lines[line] ?? "";
     const next = lines[line + 1] ?? "";
-    if (current.trim() === "}" && /^\s*else\b/.test(next)) {
-      result.push(`${current} ${next.trimStart()}`);
+    if (trimBlanks(current) === "}" && /^[ \t]*else\b/.test(next)) {
+      result.push(`${current} ${trimBlanks(next)}`);
       line += 2;
       joined = true;
       continue;
@@ -867,18 +872,18 @@ function joinElseLines(lines: string[]): { lines: string[]; joined: boolean } {
 /** Detect a line that continues an unmatched parenthesized/bracketed header. */
 function isContinuationLine(lines: string[], line: number): boolean {
   if (line === 0) return false;
-  const current = (lines[line] ?? "").trimStart();
+  const current = trimBlanks(lines[line] ?? "");
   if (current === "" || /^[}\])]/.test(current)) return false;
 
   let balance = 0;
   for (let i = line - 1; i >= 0; i--) {
     const text = stripStringsAndComments(lines[i] ?? "");
-    if (i === line - 1 && text.trimEnd().endsWith("{")) return false;
+    if (i === line - 1 && trimBlanks(text).endsWith("{")) return false;
     balance += countChars(text, "(") + countChars(text, "[");
     balance -= countChars(text, ")") + countChars(text, "]");
     if (balance > 0) return true;
     if (balance < 0) return false;
-    if (text.trim() === "") return false;
+    if (trimBlanks(text) === "") return false;
   }
   return false;
 }
@@ -1019,7 +1024,7 @@ function computeSwitchBodyIndents(
 
   for (let line = node.startPosition.row; line <= node.endPosition.row; line++) {
     if (acc.indents.has(line)) continue;
-    const trimmed = lines[line]?.trim() ?? "";
+    const trimmed = trimBlanks(lines[line] ?? "");
     const structural = line === node.startPosition.row || line === node.endPosition.row || trimmed === "{" || trimmed === "}";
     acc.indents.set(line, structural ? baseIndent : bodyIndent);
     acc.baseIndents.set(line, baseIndent);
@@ -1094,7 +1099,7 @@ function computeLineIndents(
         // at outer indent level.
         const isLastLine = line === endLine;
         const sourceLine = lines[line] ?? "";
-        const trimmed = sourceLine.trim();
+        const trimmed = trimBlanks(sourceLine);
         const isStructural =
           isLastLine ||
           trimmed === "{" ||

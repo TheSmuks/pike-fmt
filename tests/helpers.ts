@@ -22,7 +22,7 @@ const WASM_PATHS = [
   "./tree-sitter-pike.wasm",
 ].filter(Boolean) as string[];
 
-async function getParser(): Promise<Parser> {
+export async function getParser(): Promise<Parser> {
   if (initialized) return parser;
 
   await Parser.init();

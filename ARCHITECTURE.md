@@ -41,9 +41,13 @@ A small Pike lexer that does not use tree-sitter, because a parse tree is unreli
 
 **Invariant:** no output leaves the formatter with other tokens than its input. The guard runs on every call, in every mode. The lexer follows the Pike compiler; every token boundary it reports is also one to `Parser.Pike.split`.
 
+### `src/text.ts`
+
+Blanks and line endings. **Invariant:** only space and tab count as blanks. `trim()` and `\s` are not used on source text, because they also match U+00A0, a letter to Pike and the last byte of a UTF-8 `à`.
+
 ### `src/cli.ts`
 
-CLI entry point. Handles argument parsing, file discovery, and I/O. Supports:
+CLI entry point. Handles argument parsing, file discovery, and I/O. File contents are decoded as Latin-1, one character per byte, so that every byte is written back as it was read. Supports:
 - Stdin input (single file or pipe)
 - Directory recursion (finds all `.pike` files)
 - `--check`, `--diff`, `--list`, `-w`/`--write`, `--operator-spacing` modes
@@ -69,12 +73,14 @@ Test harness with tree-sitter-pike initialization:
 src/
   formatter.ts       # Tree-walking formatter using tree-sitter-pike
   lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
+  text.ts            # Blanks and line endings
   cli.ts             # CLI entry point (args, file I/O, modes)
   diff.ts            # TextEdit[] computation for LSP integration
 tests/
   formatter.test.ts  # Integration tests against corpus fixtures
   diff.test.ts       # Unit tests for diff utilities
   tokens.test.ts     # Lexer, token guard, string contents
+  bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
 dist/                # Compiled JavaScript (gitignore)

@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Files that are not UTF-8 are no longer corrupted.** The CLI replaced every byte it could not decode with U+FFFD. It now reads and writes bytes one to one, on files, standard input and `--diff`. Files with NUL bytes are skipped with a message ([#34](https://github.com/TheSmuks/pike-fmt/issues/34)).
+- **CRLF files stay CRLF.** A file with mixed line endings gets the more common one; line breaks inside strings are never changed ([#36](https://github.com/TheSmuks/pike-fmt/issues/36)).
+- **A non-breaking space at the end of a line is kept.** It was treated as a blank, although Pike reads it as a letter.
 - **Strings that span lines keep their contents.** Trailing blanks inside `#"..."`, `#(...#)` and backslash-continued strings were removed, which changed the value of the string ([#33](https://github.com/TheSmuks/pike-fmt/issues/33)).
 - **Spacing inside directives is kept.** `#define` lines lost their column alignment.
 - **A blank after a trailing backslash is kept.** Without it the backslash continues the line, so a comment or directive swallowed the next line.
