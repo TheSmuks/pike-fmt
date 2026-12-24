@@ -29,7 +29,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 ```
 
 ```yaml
@@ -38,21 +37,18 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 ```
 
 ```yaml
 # changelog-check.yml — PRs only
 on:
   pull_request:
-    branches: [main]
 ```
 
 ```yaml
 # blob-size-policy.yml — PRs only
 on:
   pull_request:
-    branches: [main]
 ```
 
 ```yaml
@@ -68,7 +64,7 @@ on:
     types: [published]
 ```
 
-Most workflows trigger on `push` and `pull_request` to `main`. The `changelog-check` and `blob-size-policy` workflows run only on pull requests, since their policies only apply to code under review. The `branch-cleanup` workflow triggers when a pull request is closed (merged or not), and the job only runs if the PR was actually merged.
+Most workflows trigger on `push` to `main` and on every `pull_request`, whatever its base branch, so stacked pull requests are checked too. The `changelog-check` and `blob-size-policy` workflows run only on pull requests, since their policies only apply to code under review. The `branch-cleanup` workflow triggers when a pull request is closed (merged or not), and the job only runs if the PR was actually merged.
 
 ### Permissions
 
