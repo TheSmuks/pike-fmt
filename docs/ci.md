@@ -13,6 +13,14 @@ This project uses separate GitHub Actions workflow files, one concern per file. 
 | `branch-cleanup.yml` | Delete merged feature branches |
    | `publish.yml`        | Publish to npm on GitHub release |
 
+### The Pike library in `ci.yml`
+
+After `bun test`, the job checks out `lib/` of [pikelang/Pike](https://github.com/pikelang/Pike) at a pinned commit and runs `tests/codebase.test.ts` on it. The test formats every `.pike` and `.pmod` file twice in each mode and fails when a file changes in more than its blanks, when the token guard had to refuse, or when the second run changes something. It also fails when it finds fewer than 500 files.
+
+To move the pin, run `PIKE_LIB=<pike checkout>/lib bun test tests/codebase.test.ts` on the new commit, then change `ref` in the workflow.
+
+CI has no `pike`. With `pike` installed, the test also compares the tokens with Pike's own tokenizer.
+
 ## 2. Workflow Structure
 
 Separating workflows into individual files provides three advantages:

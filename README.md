@@ -143,7 +143,7 @@ Then fail the build when a file is not formatted:
 npx pike-fmt --check .
 ```
 
-Files the parser could not read completely are named separately and do not fail the check. The cause can be a syntax error, or a macro used as syntax. Such files are formatted as well as possible.
+Files the parser could not read completely are named separately and do not fail the check. The cause can be a syntax error, or a macro used as syntax. Such files are formatted as well as possible; a second run can change their indentation again.
 
 ## Part of the Pike tooling family
 

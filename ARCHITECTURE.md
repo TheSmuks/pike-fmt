@@ -94,6 +94,7 @@ tests/
   operator-spacing.test.ts # Blanks between tokens
   check.test.ts      # --check: files to format, files with parse errors
   bytes.test.ts      # Encodings, line endings, CLI input and output
+  codebase.test.ts   # Same tokens and stable output on real code (PIKE_LIB=<dir> for more)
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
 dist/                # Compiled JavaScript (gitignore)

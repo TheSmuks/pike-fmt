@@ -41,3 +41,6 @@
 *.woff2 binary
 *.ttf binary
 *.eot binary
+
+# Copies of real files: the line endings and bytes are part of the test
+tests/corpus/pike-lib/lib/** -text
