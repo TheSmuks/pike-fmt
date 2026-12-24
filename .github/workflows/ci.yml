@@ -63,3 +63,20 @@ jobs:
 
       - name: Run tests
         run: bun test
+
+      # Real code at a pinned commit, for tests/codebase.test.ts. When you move
+      # the pin, format the new files locally first (see docs/ci.md).
+      - name: Get the Pike library
+        uses: actions/checkout@v7
+        with:
+          repository: pikelang/Pike
+          ref: e230256ee9f81022908d355fc0ce6bceed3a39f4
+          path: pike-source
+          fetch-depth: 1
+          sparse-checkout: lib
+          persist-credentials: false
+
+      - name: Format the Pike library
+        run: bun test tests/codebase.test.ts
+        env:
+          PIKE_LIB: ${{ github.workspace }}/pike-source/lib
