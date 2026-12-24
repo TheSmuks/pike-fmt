@@ -17,12 +17,20 @@ export interface Row {
   readonly isOff: boolean;
   /** The comment after code on an earlier row that the comment on this row is aligned under. */
   readonly under: TrailingComment | null;
+  /** Set when a bracket this row is aligned under moved on its own row. */
+  readonly follow?: Follow;
 }
 
 /** A line comment that ends `row`, after code. Its length finds it again when the row has changed. */
 export interface TrailingComment {
   readonly row: number;
   readonly length: number;
+}
+
+/** A bracket on `row` that moved `by` columns, not counting how far that row moved. */
+export interface Follow {
+  readonly row: number;
+  readonly by: number;
 }
 
 /** A line comment that switches formatting off or on. */

@@ -10,23 +10,31 @@ export interface IndentOptions {
   readonly useTabs: boolean;
 }
 
-/** One level of indentation, as text. */
-function levelsOf(count: number, options: IndentOptions): string {
-  return options.useTabs ? "\t".repeat(count) : " ".repeat(count * options.tabSize);
+/**
+ * `count` levels after the blanks `to`. A tab after alignment spaces has no
+ * width of its own, so there the levels are spaces too.
+ */
+function addLevels(to: string, count: number, options: IndentOptions): string {
+  const useTabs = options.useTabs && !to.endsWith(" ");
+  return to + (useTabs ? "\t".repeat(count) : " ".repeat(count * options.tabSize));
 }
 
 /**
- * Indentation for a row that keeps its distance to another row, which had the
- * blanks `from` and now has `to`.
+ * Indentation for a row with the blanks `own` that keeps its distance to
+ * another row, which had the blanks `from` and now has `to`. `by` widens the
+ * distance.
  */
-function keepDistance(own: string, from: string, to: string, options: IndentOptions): string {
-  // Someone who indents with tabs of another width sees the alignment only in
-  // the characters after the common ones, so those are kept as they are.
-  if (options.useTabs && own.startsWith(from)) return to + own.slice(from.length);
-  const distance = widthOf(own) - widthOf(from);
-  if (options.useTabs && distance >= 0) return to + " ".repeat(distance);
-  const width = Math.max(0, widthOf(to) + distance);
-  return options.useTabs ? tabsOfWidth(width) : " ".repeat(width);
+function keepDistance(own: string, from: string, to: string, by: number, options: IndentOptions): string {
+  const distance = widthOf(own) - widthOf(from) + by;
+  if (!options.useTabs) return " ".repeat(Math.max(0, widthOf(to) + distance));
+  // Tabs that follow tabs are kept as they are, because the author may see them
+  // at another width. After a space the width of a tab depends on the column.
+  if (by === 0 && own.startsWith(from)) {
+    const rest = own.slice(from.length);
+    if (!rest.includes("\t") || !(from.endsWith(" ") || to.endsWith(" "))) return to + rest;
+  }
+  if (distance >= 0) return to + " ".repeat(distance);
+  return tabsOfWidth(Math.max(0, widthOf(to) + distance));
 }
 
 /**
@@ -73,11 +81,13 @@ export function indentRows(rows: readonly Row[], root: Node, options: IndentOpti
       return row.endsInString ? row.text : trimLineEnd(row.text);
     }
     const place = placeOf(row, places, i);
-    const from = place.row < 0 ? "" : before[place.row];
-    const to = place.row < 0 ? "" : after[place.row];
+    // A row aligned under a bracket that moved keeps its distance to that one.
+    const reference = place.levels === "keep" && row.follow ? row.follow.row : place.row;
+    const from = reference < 0 ? "" : before[reference];
+    const to = reference < 0 ? "" : after[reference];
     let indent = place.levels === "keep"
-      ? keepDistance(before[i], from, to, options)
-      : to + levelsOf(place.levels, options);
+      ? keepDistance(before[i], from, to, row.follow?.by ?? 0, options)
+      : addLevels(to, place.levels, options);
     if (row.under) indent = alignUnder(row.under, result[row.under.row], after[row.under.row], indent, options);
     after.push(indent);
     const content = row.text.slice(before[i].length);

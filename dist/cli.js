@@ -3654,9 +3654,6 @@ function widthOf(blanks) {
 function tabsOfWidth(width) {
   return "\t".repeat(Math.floor(width / TAB_STOP)) + " ".repeat(width % TAB_STOP);
 }
-function trimBlanks(line) {
-  return line.replace(/^[ \t]+|[ \t]+$/g, "");
-}
 function trimLineEnd(line) {
   const trimmed = line.replace(/[ \t]+$/, "");
   return trimmed.endsWith("\\") ? line : trimmed;
@@ -3703,17 +3700,22 @@ function asciiForParsing(source) {
 }
 
 // src/indent.ts
-function levelsOf(count, options) {
-  return options.useTabs ? "\t".repeat(count) : " ".repeat(count * options.tabSize);
+function addLevels(to, count, options) {
+  const useTabs = options.useTabs && !to.endsWith(" ");
+  return to + (useTabs ? "\t".repeat(count) : " ".repeat(count * options.tabSize));
 }
-function keepDistance(own, from, to, options) {
-  if (options.useTabs && own.startsWith(from))
-    return to + own.slice(from.length);
-  const distance = widthOf(own) - widthOf(from);
-  if (options.useTabs && distance >= 0)
+function keepDistance(own, from, to, by, options) {
+  const distance = widthOf(own) - widthOf(from) + by;
+  if (!options.useTabs)
+    return " ".repeat(Math.max(0, widthOf(to) + distance));
+  if (by === 0 && own.startsWith(from)) {
+    const rest = own.slice(from.length);
+    if (!rest.includes("\t") || !(from.endsWith(" ") || to.endsWith(" ")))
+      return to + rest;
+  }
+  if (distance >= 0)
     return to + " ".repeat(distance);
-  const width = Math.max(0, widthOf(to) + distance);
-  return options.useTabs ? tabsOfWidth(width) : " ".repeat(width);
+  return tabsOfWidth(Math.max(0, widthOf(to) + distance));
 }
 function alignUnder(comment, formatted, indent, own, options) {
   const line = trimLineEnd(formatted);
@@ -3748,9 +3750,10 @@ function indentRows(rows, root, options) {
       return row.endsInString ? row.text : trimLineEnd(row.text);
     }
     const place = placeOf(row, places, i2);
-    const from = place.row < 0 ? "" : before[place.row];
-    const to = place.row < 0 ? "" : after[place.row];
-    let indent = place.levels === "keep" ? keepDistance(before[i2], from, to, options) : to + levelsOf(place.levels, options);
+    const reference = place.levels === "keep" && row.follow ? row.follow.row : place.row;
+    const from = reference < 0 ? "" : before[reference];
+    const to = reference < 0 ? "" : after[reference];
+    let indent = place.levels === "keep" ? keepDistance(before[i2], from, to, row.follow?.by ?? 0, options) : addLevels(to, place.levels, options);
     if (row.under)
       indent = alignUnder(row.under, result[row.under.row], after[row.under.row], indent, options);
     after.push(indent);
@@ -3761,6 +3764,167 @@ function indentRows(rows, root, options) {
   };
   rows.forEach((row, i2) => result.push(indentRow(row, i2)));
   return result;
+}
+
+// src/operator-spacing.ts
+var OPERATORS = new Set([
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "<<",
+  ">>",
+  "<",
+  ">",
+  "?",
+  ":",
+  "==",
+  "!=",
+  "<=",
+  ">=",
+  "&&",
+  "||",
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>="
+]);
+var BINARY_PARENTS = new Set([
+  "add_expr",
+  "mul_expr",
+  "shift_expr",
+  "rel_expr",
+  "eq_expr",
+  "bitand_expr",
+  "bitxor_expr",
+  "bitor_expr",
+  "land_expr",
+  "lor_expr",
+  "cond_expr",
+  "assign_expr"
+]);
+function nodeOf(root, token) {
+  const node = root.descendantForIndex(token.start, token.end - 1);
+  return node?.startIndex === token.start && node.endIndex === token.end ? node : null;
+}
+function isBinary(root, token, text) {
+  const parent = nodeOf(root, token)?.parent;
+  if (!parent)
+    return false;
+  if (text === "=")
+    return parent.type !== "ERROR";
+  return BINARY_PARENTS.has(parent.type) && parent.startIndex < token.start;
+}
+function opensCall(root, token) {
+  const parent = nodeOf(root, token)?.parent;
+  return parent?.type === "postfix_expr" && parent.startIndex < token.start;
+}
+function editsAt(source, root, tokens, index) {
+  const token = tokens[index];
+  const text = source.slice(token.start, token.end);
+  const isGap = (start2, end) => !source.slice(start2, end).includes(`
+`);
+  const previous = tokens[index - 1]?.end ?? -1;
+  const next = tokens[index + 1]?.start ?? -1;
+  const before = previous >= 0 && isGap(previous, token.start) ? previous : -1;
+  const after = next >= 0 && isGap(token.end, next) ? next : -1;
+  if (text === ",") {
+    const isLast = ")]}>".includes(source.charAt(after));
+    return after === token.end && !isLast ? [{ start: after, end: after, text: " " }] : [];
+  }
+  if (text === "(") {
+    const hasGap = before >= 0 && before < token.start;
+    return hasGap && opensCall(root, token) ? [{ start: before, end: token.start, text: "" }] : [];
+  }
+  if (!OPERATORS.has(text) || before !== token.start && after !== token.end)
+    return [];
+  if (!isBinary(root, token, text))
+    return [];
+  const edits = [];
+  if (before === token.start)
+    edits.push({ start: before, end: before, text: " " });
+  if (after === token.end)
+    edits.push({ start: after, end: after, text: " " });
+  return edits;
+}
+function follow(brackets, text) {
+  const bracket = brackets.filter((open) => open !== null).at(-1);
+  if (!bracket || widthOf(leadingBlanks(text)) <= bracket.column)
+    return;
+  return { row: bracket.row, by: bracket.moved };
+}
+
+class RowEditor {
+  text;
+  start;
+  result = "";
+  copied = 0;
+  moved = 0;
+  constructor(text, start2) {
+    this.text = text;
+    this.start = start2;
+  }
+  apply(edit) {
+    this.result += this.text.slice(this.copied, edit.start - this.start) + edit.text;
+    this.copied = edit.end - this.start;
+    this.moved += edit.text.length - (edit.end - edit.start);
+  }
+  finish() {
+    return this.result + this.text.slice(this.copied);
+  }
+  bracketAt(offset, row) {
+    const blanks = leadingBlanks(this.text);
+    return { row, column: widthOf(blanks) + offset - this.start - blanks.length, moved: this.moved };
+  }
+}
+function spaceOperators(source, rows, root) {
+  const tokens = tokenize(source);
+  const spaced = [];
+  const brackets = [];
+  let row = 0;
+  let rowStart = 0;
+  let editor = new RowEditor(rows[0].text, 0);
+  let following;
+  const goTo = (offset) => {
+    while (rowStart + rows[row].text.length < offset) {
+      spaced.push({ ...rows[row], text: editor.finish(), follow: following });
+      rowStart += rows[row++].text.length + 1;
+      editor = new RowEditor(rows[row].text, rowStart);
+      following = undefined;
+    }
+  };
+  tokens.forEach((token, i2) => {
+    const startedRow = row;
+    goTo(token.start);
+    if (row !== startedRow)
+      following = follow(brackets, rows[row].text);
+    const canEdit = token.kind === "code" && !rows[row].isOff;
+    const edits = canEdit ? editsAt(source, root, tokens, i2) : [];
+    edits.filter((edit) => edit.start < token.end).forEach((edit) => editor.apply(edit));
+    const text = token.kind === "code" ? source.slice(token.start, token.end) : "";
+    if ("([{".includes(text) && text !== "") {
+      const aligns = text !== "{" || source.charAt(token.start - 1) === "(";
+      brackets.push(aligns ? editor.bracketAt(token.start, row) : null);
+    } else if (")]}".includes(text) && text !== "") {
+      brackets.pop();
+    }
+    edits.filter((edit) => edit.start >= token.end).forEach((edit) => editor.apply(edit));
+    goTo(token.end);
+  });
+  goTo(source.length);
+  spaced.push({ ...rows[row], text: editor.finish(), follow: following });
+  return spaced;
 }
 
 // src/rows.ts
@@ -3846,13 +4010,13 @@ function formatUnguarded(source, opts, parser) {
     throw new Error("Parse failed: tree is null");
   }
   try {
-    const rows = readRows(text);
+    const unspaced = readRows(text);
+    const rows = options.operatorSpacing ? spaceOperators(text, unspaced, tree.rootNode) : unspaced;
     const indented = indentRows(rows, tree.rootNode, options);
     const isEndKept = endsInsideToken(text) || rows[rows.length - 1].isOff;
     const formatted = isEndKept ? indented.join(`
 `) : endFile(indented, options.insertFinalNewline);
-    const spaced = options.operatorSpacing ? normalizeOperatorSpacing(formatted, parser) : formatted;
-    return restoreLineEndings(spaced, ending);
+    return restoreLineEndings(formatted, ending);
   } finally {
     tree.delete();
   }
@@ -3868,214 +4032,6 @@ function endFile(rows, finalNewline) {
   return rows.slice(0, count).join(`
 `) + (finalNewline ? `
 ` : "");
-}
-var BINARY_OPS = new Set([
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "&",
-  "|",
-  "^",
-  "<<",
-  ">>",
-  "==",
-  "!=",
-  "<",
-  ">",
-  "<=",
-  ">=",
-  "&&",
-  "||",
-  "=",
-  "+=",
-  "-=",
-  "*=",
-  "/=",
-  "%=",
-  "&=",
-  "|=",
-  "^=",
-  "<<=",
-  ">>="
-]);
-var NO_SPACE_BEFORE = new Set([
-  "(",
-  "[",
-  "{",
-  ")",
-  "]",
-  "}",
-  ".",
-  ",",
-  ";"
-]);
-var COMPOUND_OPS = new Set([
-  "->",
-  "++",
-  "--"
-]);
-function classifyToken(t) {
-  if (/^(int|float|string|array|mapping|object|void|mixed|function|program|class|enum|typedef|inherit|import|constant|if|else|for|while|do|foreach|switch|case|default|break|continue|return|null|true|false|this|local|auto|gauge|catch|inline|optional|private|protected|public|static|final|nomask|variant|synchronized)$/.test(t)) {
-    return "keyword";
-  }
-  if (/^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(t) || t.startsWith('"') || t.startsWith("'") || t.startsWith("`")) {
-    return "literal";
-  }
-  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(t)) {
-    return "identifier";
-  }
-  if (BINARY_OPS.has(t) || COMPOUND_OPS.has(t) || t === "?" || t === ":" || t === "!" || t === "~" || t === "++" || t === "--") {
-    return "operator";
-  }
-  return "punctuation";
-}
-function collectTokens(node) {
-  if (!node.isNamed) {
-    return [node.text];
-  }
-  if (node.childCount === 0) {
-    return [node.text];
-  }
-  const tokens = [];
-  for (const child of node.children) {
-    tokens.push(...collectTokens(child));
-  }
-  return tokens;
-}
-function normalizeOperatorSpacing(source, parser) {
-  const lines = source.split(`
-`);
-  const resultLines = [];
-  for (const line of lines) {
-    if (trimBlanks(line) === "") {
-      resultLines.push(line);
-      continue;
-    }
-    const hasOps = /[+\-*/%&=|<>!?:,()]/.test(line);
-    if (!hasOps) {
-      resultLines.push(line);
-      continue;
-    }
-    const indent = leadingBlanks(line);
-    const body2 = line.slice(indent.length);
-    const tokens = tryGetTokens(body2, parser);
-    if (tokens) {
-      const normalized = applyTokenSpacing(tokens);
-      resultLines.push(indent + normalized);
-    } else {
-      resultLines.push(line);
-    }
-  }
-  return resultLines.join(`
-`);
-}
-function tryGetTokens(line, parser) {
-  let tree;
-  try {
-    tree = parser.parse(line);
-    if (!tree || tree.rootNode.hasError)
-      return null;
-    return collectTokens(tree.rootNode);
-  } catch {
-    return null;
-  } finally {
-    tree?.delete();
-  }
-}
-function applyTokenSpacing(tokens) {
-  if (tokens.length === 0)
-    return "";
-  let out2 = "";
-  let i2 = 0;
-  while (i2 < tokens.length) {
-    const t = tokens[i2];
-    const prev = i2 > 0 ? tokens[i2 - 1] : "";
-    const next = i2 < tokens.length - 1 ? tokens[i2 + 1] : "";
-    const prevClass = classifyToken(prev);
-    const nextClass = classifyToken(next);
-    if (t === "=" && next === ">") {
-      if (out2.length > 0 && out2[out2.length - 1] !== " " && out2[out2.length - 1] !== "\t" && !NO_SPACE_BEFORE.has(prev)) {
-        out2 += " ";
-      }
-      out2 += "=";
-      out2 += " ";
-      i2++;
-      out2 += ">";
-      if (nextClass !== "punctuation" || next !== ">" && next !== ")" && next !== "]" && next !== "}") {
-        out2 += " ";
-      }
-      i2++;
-      continue;
-    }
-    let needSpaceBefore = false;
-    let needSpaceAfter = false;
-    if (COMPOUND_OPS.has(t)) {
-      needSpaceBefore = false;
-      needSpaceAfter = false;
-    } else if (BINARY_OPS.has(t)) {
-      needSpaceBefore = true;
-      needSpaceAfter = true;
-    } else if (t === "?") {
-      needSpaceBefore = true;
-      needSpaceAfter = true;
-    } else if (t === ":") {
-      needSpaceBefore = true;
-      needSpaceAfter = true;
-    } else if ((t === "++" || t === "--") && prevClass === "identifier") {
-      needSpaceBefore = false;
-      needSpaceAfter = false;
-    } else if ((t === "++" || t === "--") && nextClass === "identifier") {
-      needSpaceBefore = false;
-      needSpaceAfter = false;
-    } else if (t === "!" || t === "~") {
-      needSpaceBefore = false;
-      needSpaceAfter = nextClass === "operator" || next === "(";
-    } else if (t === ",") {
-      needSpaceBefore = false;
-      needSpaceAfter = true;
-    } else if (t === ".") {
-      needSpaceBefore = false;
-      needSpaceAfter = false;
-    } else if (t === ")" || t === "]" || t === "}") {
-      needSpaceBefore = false;
-      needSpaceAfter = false;
-    } else if (t === "." || t === "," || t === ";") {
-      needSpaceBefore = false;
-    }
-    if (needSpaceBefore && out2.length > 0) {
-      const lastChar = out2[out2.length - 1];
-      if (lastChar !== " " && lastChar !== "\t" && !NO_SPACE_BEFORE.has(t)) {
-        out2 += " ";
-      }
-    }
-    if (out2.length > 0 && t.length > 0) {
-      const lastChar = out2[out2.length - 1];
-      const isId = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(t);
-      const prevIsId = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(out2.slice(-1));
-      if (isId && prevIsId && lastChar !== " " && lastChar !== "\t" && !NO_SPACE_BEFORE.has(t)) {
-        out2 += " ";
-      }
-      if (lastChar === ")" && isId && !NO_SPACE_BEFORE.has(t)) {
-        out2 += " ";
-      }
-    }
-    out2 += t;
-    if (needSpaceAfter) {
-      out2 += " ";
-    }
-    i2++;
-  }
-  out2 = out2.replace(/ ;/g, ";");
-  out2 = out2.replace(/ \)/g, ")");
-  out2 = out2.replace(/ \]/g, "]");
-  out2 = out2.replace(/ \}/g, "}");
-  out2 = out2.replace(/\( /g, "(");
-  out2 = out2.replace(/\[ /g, "[");
-  out2 = out2.replace(/\. /g, ".");
-  out2 = out2.replace(/  +/g, " ");
-  return trimBlanks(out2);
 }
 
 // src/cli.ts
@@ -4166,6 +4122,7 @@ Options:
   --check              Check if file needs formatting, exit non-zero if so
   --diff               Show unified diff of changes
   --list               List files that would be changed
+  --operator-spacing   Also put blanks around operators and after commas
   -w, --write          Write formatted output back to file (in-place)
   --wasm-path <path>   Path to tree-sitter-pike.wasm (or set PIKE_FMT_WASM env var)
   --help               Show this help message

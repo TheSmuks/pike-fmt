@@ -75,7 +75,7 @@ pike-fmt -w .
 
 | Always | Only with `--operator-spacing` |
 |---|---|
-| Indents with 2 spaces | Puts spaces around operators: `x=1+2` → `x = 1 + 2` |
+| Indents with 2 spaces | Puts spaces around operators and after commas: `x=f(1+2,y)` → `x = f(1 + 2, y)` |
 | Moves the lines that continue a statement along with it, so aligned code and comments stay aligned | Removes the space before call arguments: `f (x)` → `f(x)` |
 | Removes blanks at the ends of lines and blank lines at the end of the file | |
 
@@ -96,7 +96,7 @@ Files are read and written byte by byte, so any encoding that extends ASCII work
 
 Text inside strings and comments is kept; the lines of a comment move with its first line. The opening brace stays on the line where you put it.
 
-> **Warning:** `--operator-spacing` is experimental and can damage `#define` lines ([#30](https://github.com/TheSmuks/pike-fmt/issues/30)). Review the diff before you commit.
+`--operator-spacing` only fills in missing blanks: wider gaps, types such as `mapping(string:int)`, unary operators, strings, comments and directives stay as they are. One case to know about: a macro that turns its argument into a string (`#define S(x) #x`) sees the new blanks, so `S(a+b)` becomes `"a + b"`.
 
 ### Keep a part as it is
 
@@ -123,7 +123,7 @@ Each comment needs to be a `//` comment with nothing else in it. Only line endin
 | `--tab-size <n>` | Spaces per level, 2 by default |
 | `--use-tabs` | Indent with tabs |
 | `--no-final-newline` | Do not add a newline at the end of the file |
-| `--operator-spacing` | Also adjust spacing around operators (experimental) |
+| `--operator-spacing` | Also put blanks around operators and after commas |
 | `--help` | Show the help text |
 | `--version` | Show the version |
 
