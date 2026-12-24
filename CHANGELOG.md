@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--version` prints the version.**
+
+### Fixed
+
+- **The installed `pike-fmt` command starts.** `dist/cli.js` had no `#!/usr/bin/env node` line, so the shell tried to run it as a shell script. The packaging test now packs the package, installs the tarball and runs the command npm links ([#35](https://github.com/TheSmuks/pike-fmt/issues/35)).
+
 ### Changed
 
 - **The README covers installing from npm, every option and use in CI.** It described running the formatter from a clone.

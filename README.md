@@ -27,10 +27,7 @@ Using VS Code, Neovim or Helix? The [Pike Language Server](https://github.com/Th
 
 ```bash
 npm install -g pike-fmt
-alias pike-fmt='node "$(npm root -g)/pike-fmt/dist/cli.js"'
 ```
-
-The alias is needed in version 0.1.10: the command npm installs does not start by itself. Add the line to your `~/.bashrc` or `~/.zshrc` to keep it.
 
 ## Quick start
 
@@ -97,6 +94,7 @@ Text inside strings and comments is kept. The opening brace stays on the line wh
 | `--no-final-newline` | Do not add a newline at the end of the file |
 | `--operator-spacing` | Also adjust spacing around operators (experimental) |
 | `--help` | Show the help text |
+| `--version` | Show the version |
 
 Give it files, folders or standard input: `pike-fmt < demo.pike`. It formats `.pike`, `.pmod` and `.lpc` files.
 
@@ -111,7 +109,7 @@ npm install --save-dev pike-fmt
 Then fail the build when a file is not formatted:
 
 ```bash
-node node_modules/pike-fmt/dist/cli.js --check .
+npx pike-fmt --check .
 ```
 
 It does not check syntax: a file with a syntax error is formatted as well as possible, not reported.
