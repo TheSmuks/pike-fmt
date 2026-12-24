@@ -18,6 +18,7 @@
 
 - **One style, no debates.** Two-space indentation, the convention of Pike's own library.
 - **Safe to run again.** Formatting a formatted file changes nothing.
+- **Never changes your code.** Every result is checked token by token against the input. If anything but whitespace differs, the file is left as it was and you get a warning.
 - **Works on whole folders.** Point it at a directory and it finds the Pike files.
 - **No Pike needed.** It runs on Node.js and brings its own parser.
 

@@ -27,9 +27,19 @@ Pike source → tree-sitter parse → tree walk → normalized output
 
 The canonical formatter module. Contains:
 - `INDENT_NODES` — set of node types that affect indentation depth
-- `format(source, options?)` — main entry point, returns formatted string
+- `format(source, options?, parser)` — main entry point, returns the formatted string
+- `formatWithReport(source, options?, parser)` — the same, with a `refused` flag
+- `guardTokens(source, formatted)` — returns the input when formatting changed a token
 - `normalizeIndent(tree, source, options?)` — depth-first tree walk with same-line brace detection
 - `normalizeOperatorSpacing(source)` — experimental operator spacing (Phase 4)
+
+### `src/lexer.ts`
+
+A small Pike lexer that does not use tree-sitter, because a parse tree is unreliable in half-written code:
+- `tokenize(source)` — tokens with their offsets
+- `sameTokens(before, after)` — the comparison behind the guard
+
+**Invariant:** no output leaves the formatter with other tokens than its input. The guard runs on every call, in every mode. The lexer follows the Pike compiler; every token boundary it reports is also one to `Parser.Pike.split`.
 
 ### `src/cli.ts`
 
@@ -58,11 +68,13 @@ Test harness with tree-sitter-pike initialization:
 ```
 src/
   formatter.ts       # Tree-walking formatter using tree-sitter-pike
+  lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
   cli.ts             # CLI entry point (args, file I/O, modes)
   diff.ts            # TextEdit[] computation for LSP integration
 tests/
   formatter.test.ts  # Integration tests against corpus fixtures
   diff.test.ts       # Unit tests for diff utilities
+  tokens.test.ts     # Lexer, token guard, string contents
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
 dist/                # Compiled JavaScript (gitignore)

@@ -3254,6 +3254,163 @@ import * as fs2 from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// src/lexer.ts
+var TAB = 9;
+var NEWLINE = 10;
+var RETURN = 13;
+var SPACE = 32;
+var DOUBLE_QUOTE = 34;
+var HASH = 35;
+var SINGLE_QUOTE = 39;
+var STAR = 42;
+var SLASH = 47;
+var BACKSLASH = 92;
+var HASH_DELIMITERS = { "(": "#)", "[": "#]", "{": "#}" };
+var HASH_STRING = /#[ \t]*(["([{])/y;
+var CODE = new RegExp([
+  "`+(?:\\(\\)|\\[\\.\\.\\]|\\[\\]=?|->=?|>>>=?|<<=?|>>=?|[<>=!]=|\\*\\*=?|[-+*/%&|^]=?|[~!<>])",
+  "`*[A-Za-z_$\\u0080-\\uffff][\\w$\\u0080-\\uffff]*",
+  "0[xX][0-9a-fA-F]+\\w*|\\d+(?:\\.\\d+)?(?:[eE][-+]?\\d+)?\\w*",
+  ">>>=|<<=|>>=|\\*\\*=|\\.\\.\\.|->\\?|\\?->|>>>",
+  "\\.\\.|::|->|\\+\\+|--|\\*\\*|<<|>>|&&|\\|\\||[-+*/%&|^~=!<>]=",
+  "[^]"
+].join("|"), "y");
+function isSeparator(code) {
+  return code === SPACE || code >= TAB && code <= RETURN;
+}
+function skipLineBreak(source, at) {
+  if (source.charCodeAt(at) === NEWLINE)
+    return at + 1;
+  if (source.charCodeAt(at) === RETURN && source.charCodeAt(at + 1) === NEWLINE)
+    return at + 2;
+  return at;
+}
+function skipEscape(source, at) {
+  const afterBreak = skipLineBreak(source, at + 1);
+  return Math.min(afterBreak > at + 1 ? afterBreak : at + 2, source.length);
+}
+function quotedEnd(source, start2, quote, spansLines) {
+  let at = start2;
+  while (at < source.length) {
+    const code = source.charCodeAt(at);
+    if (code === BACKSLASH) {
+      at = skipEscape(source, at);
+      continue;
+    }
+    if (code === quote)
+      return at + 1;
+    if (!spansLines && skipLineBreak(source, at) > at)
+      return at;
+    at++;
+  }
+  return source.length;
+}
+function hashStringEnd(source, start2) {
+  HASH_STRING.lastIndex = start2;
+  const match = HASH_STRING.exec(source);
+  if (match === null)
+    return -1;
+  if (match[1] === '"')
+    return quotedEnd(source, HASH_STRING.lastIndex, DOUBLE_QUOTE, true);
+  const close = source.indexOf(HASH_DELIMITERS[match[1]], HASH_STRING.lastIndex);
+  return close < 0 ? source.length : close + 2;
+}
+function continuedLineEnd(source, start2) {
+  let at = start2;
+  for (;; ) {
+    const lineBreak = source.indexOf(`
+`, at);
+    if (lineBreak < 0)
+      return source.length;
+    const end = source.charCodeAt(lineBreak - 1) === RETURN ? lineBreak - 1 : lineBreak;
+    if (end <= start2 || source.charCodeAt(end - 1) !== BACKSLASH)
+      return Math.max(end, start2);
+    at = lineBreak + 1;
+  }
+}
+function blockCommentEnd(source, start2) {
+  const close = source.indexOf("*/", start2 + 2);
+  return close < 0 ? source.length : close + 2;
+}
+function directiveEnd(source, start2) {
+  let at = start2 + 1;
+  while (at < source.length) {
+    const code = source.charCodeAt(at);
+    const next = source.charCodeAt(at + 1);
+    if (code === BACKSLASH)
+      at = skipEscape(source, at);
+    else if (code === DOUBLE_QUOTE || code === SINGLE_QUOTE)
+      at = quotedEnd(source, at + 1, code, false);
+    else if (code === SLASH && next === SLASH)
+      return continuedLineEnd(source, at);
+    else if (code === SLASH && next === STAR)
+      at = blockCommentEnd(source, at);
+    else if (skipLineBreak(source, at) > at)
+      return at;
+    else
+      at++;
+  }
+  return source.length;
+}
+function readToken(source, start2) {
+  const code = source.charCodeAt(start2);
+  const next = source.charCodeAt(start2 + 1);
+  if (code === SLASH && next === SLASH) {
+    return { kind: "comment", start: start2, end: continuedLineEnd(source, start2) };
+  }
+  if (code === SLASH && next === STAR) {
+    return { kind: "comment", start: start2, end: blockCommentEnd(source, start2) };
+  }
+  if (code === DOUBLE_QUOTE || code === SINGLE_QUOTE) {
+    return { kind: "string", start: start2, end: quotedEnd(source, start2 + 1, code, false) };
+  }
+  if (code === HASH) {
+    const end = hashStringEnd(source, start2);
+    if (end >= 0)
+      return { kind: "string", start: start2, end };
+    return { kind: "directive", start: start2, end: directiveEnd(source, start2) };
+  }
+  CODE.lastIndex = start2;
+  CODE.exec(source);
+  return { kind: "code", start: start2, end: CODE.lastIndex };
+}
+function tokenize(source) {
+  const tokens = [];
+  let at = 0;
+  while (at < source.length) {
+    if (isSeparator(source.charCodeAt(at))) {
+      at++;
+      continue;
+    }
+    const token = readToken(source, at);
+    if (token.end <= at)
+      throw new Error(`lexer made no progress at offset ${at}`);
+    tokens.push(token);
+    at = token.end;
+  }
+  return tokens;
+}
+function significantText(source, token) {
+  const text = source.slice(token.start, token.end);
+  if (token.kind === "comment")
+    return text.replace(/[ \t\r]*(\n|$)[ \t]*/g, "$1");
+  if (token.kind === "directive")
+    return text.replace(/[ \t\r]+(?=\n|$)/g, "");
+  return text;
+}
+function sameTokens(before, after) {
+  if (before === after)
+    return true;
+  const a = tokenize(before);
+  const b = tokenize(after);
+  if (a.length !== b.length)
+    return false;
+  return a.every((token, i2) => {
+    const other = b[i2];
+    return token.kind === other.kind && significantText(before, token) === significantText(after, other);
+  });
+}
+
 // src/formatter.ts
 var DEFAULT_OPTIONS = {
   tabSize: 2,
@@ -3387,7 +3544,15 @@ function collectCommentLayout(node, indents, lines) {
   return { starAlign, verbatim };
 }
 var STABILIZE_MAX_PASSES = 4;
-function format(source, opts = {}, parser) {
+function guardTokens(source, formatted) {
+  if (sameTokens(source, formatted))
+    return { text: formatted, refused: false };
+  return { text: source, refused: true };
+}
+function formatWithReport(source, opts = {}, parser) {
+  return guardTokens(source, formatUnguarded(source, opts, parser));
+}
+function formatUnguarded(source, opts, parser) {
   const options = { ...DEFAULT_OPTIONS, ...opts };
   if (!parser) {
     throw new Error(" Pike formatter requires an initialized tree-sitter parser");
@@ -3404,6 +3569,36 @@ function format(source, opts = {}, parser) {
   }
   return result;
 }
+function collectLiteralRows(source) {
+  const opening = new Set;
+  const interior = new Set;
+  let row = 0;
+  let at = 0;
+  const rowAt = (offset) => {
+    for (let i2 = source.indexOf(`
+`, at);i2 >= 0 && i2 < offset; i2 = source.indexOf(`
+`, at)) {
+      row++;
+      at = i2 + 1;
+    }
+    return row;
+  };
+  for (const token of tokenize(source)) {
+    if (token.kind !== "string" && token.kind !== "directive")
+      continue;
+    const first = rowAt(token.start);
+    const last = rowAt(token.end);
+    if (last > first && token.kind === "string")
+      opening.add(first);
+    for (let r = first + 1;r <= last; r++)
+      interior.add(r);
+  }
+  return { opening, interior };
+}
+function trimLineEnd(line) {
+  const trimmed = line.trimEnd();
+  return trimmed.endsWith("\\") ? line : trimmed;
+}
 function formatOnce(source, options, parser) {
   const tree = parser.parse(source);
   if (!tree) {
@@ -3415,6 +3610,7 @@ function formatOnce(source, options, parser) {
   const baseIndents = new Map;
   computeLineIndents(tree.rootNode, options, 0, sourceLines, { indents, baseIndents });
   const { starAlign, verbatim } = collectCommentLayout(tree.rootNode, indents, sourceLines);
+  const literalRows = collectLiteralRows(source);
   tree.delete();
   const originalLines = sourceLines;
   const formattedLines = [];
@@ -3425,7 +3621,7 @@ function formatOnce(source, options, parser) {
       formattedLines.push(" ".repeat(starIndent) + originalLine.trim());
       continue;
     }
-    if (verbatim.has(i2)) {
+    if (verbatim.has(i2) || literalRows.interior.has(i2)) {
       formattedLines.push(originalLine);
       continue;
     }
@@ -3448,9 +3644,12 @@ function formatOnce(source, options, parser) {
       indent = 0;
     }
     const newIndent = options.useTabs ? "\t".repeat(Math.round(indent / options.tabSize)) : " ".repeat(indent);
-    const trimmedContent2 = content.trimEnd();
-    const isMacroHead = content.trimStart().startsWith("#") && trimmedContent2.endsWith("\\");
-    const normalizedContent = isMacroHead ? trimmedContent2 : normalizeInternalWhitespace(trimmedContent2);
+    if (literalRows.opening.has(i2)) {
+      formattedLines.push(newIndent + content);
+      continue;
+    }
+    const trimmedContent2 = trimLineEnd(content);
+    const normalizedContent = content.startsWith("#") ? trimmedContent2 : normalizeInternalWhitespace(trimmedContent2);
     formattedLines.push(newIndent + normalizedContent);
   }
   const { lines: resultLines, joined: elseJoined } = joinElseLines(collapseBlankLines(formattedLines));
@@ -4043,8 +4242,12 @@ function toFormatOpts(opts) {
     operatorSpacing: opts.operatorSpacing
   };
 }
-function formatSource(source, opts) {
-  return format(source, toFormatOpts(opts), parser);
+function formatSource(source, opts, name2) {
+  const report = formatWithReport(source, toFormatOpts(opts), parser);
+  if (report.refused) {
+    console.error(`warning: ${name2}: left unchanged, because formatting would have changed its tokens. This is a defect in pike-fmt, please report it: https://github.com/TheSmuks/pike-fmt/issues`);
+  }
+  return report.text;
 }
 function computeLCS(a, b) {
   const m = a.length;
@@ -4124,7 +4327,7 @@ function findPikeFiles(dirPath) {
 function processFile(filePath, opts) {
   try {
     const original = fs2.readFileSync(filePath, "utf8");
-    const formatted = formatSource(original, opts);
+    const formatted = formatSource(original, opts, filePath);
     const changed = original !== formatted;
     if (opts.diff) {
       const diff = simpleDiff(filePath, original, formatted);
@@ -4164,7 +4367,7 @@ async function main() {
       process.stdin.on("error", reject);
     });
     try {
-      const formatted = formatSource(source, opts);
+      const formatted = formatSource(source, opts, "standard input");
       process.stdout.write(formatted);
       process.exit(0);
     } catch (err2) {

@@ -19,6 +19,7 @@
  */
 
 import { Parser, Node } from "web-tree-sitter";
+import { sameTokens, tokenize } from "./lexer";
 
 export interface FormatOptions {
   /** Number of spaces per indentation level. Default: 2 */
@@ -247,8 +248,46 @@ function collectCommentLayout(
  */
 const STABILIZE_MAX_PASSES = 4;
 
+/** The outcome of formatting: the text to use, and what the caller should tell the user. */
+export interface FormatReport {
+  /** Formatted source, or the unchanged input when `refused`. */
+  readonly text: string;
+  /** Formatting would have changed a token (a defect in pike-fmt), so nothing was changed. */
+  readonly refused: boolean;
+}
+
 /**
- * Format Pike source code using tree-sitter-pike.
+ * Accept formatted text only when it has the tokens of the input. Checked on
+ * every run, because a formatter defect here changes what a program does.
+ */
+export function guardTokens(source: string, formatted: string): FormatReport {
+  if (sameTokens(source, formatted)) return { text: formatted, refused: false };
+  return { text: source, refused: true };
+}
+
+/** Format Pike source and report whether the token guard refused the result. */
+export function formatWithReport(
+  source: string,
+  opts: Partial<FormatOptions> = {},
+  parser?: Parser,
+): FormatReport {
+  return guardTokens(source, formatUnguarded(source, opts, parser));
+}
+
+/**
+ * Format Pike source. The tokens of the result are always those of the input;
+ * use {@link formatWithReport} to learn when that made it return the input.
+ */
+export function format(
+  source: string,
+  opts: Partial<FormatOptions> = {},
+  parser?: Parser,
+): string {
+  return formatWithReport(source, opts, parser).text;
+}
+
+/**
+ * Format using tree-sitter-pike, without the token guard.
  *
  * Runs {@link formatOnce} repeatedly until the output stops changing, so the
  * result is idempotent: `format(format(x)) === format(x)`. The underlying pass
@@ -256,9 +295,9 @@ const STABILIZE_MAX_PASSES = 4;
  * of deeply nested brace-optional if/else forms only settle on a second pass;
  * iterating to a fixed point hides that seam from callers.
  */
-export function format(
+function formatUnguarded(
   source: string,
-  opts: Partial<FormatOptions> = {},
+  opts: Partial<FormatOptions>,
   parser?: Parser,
 ): string {
   const options = { ...DEFAULT_OPTIONS, ...opts };
@@ -284,6 +323,42 @@ export function format(
     result = next.result;
   }
   return result;
+}
+
+/**
+ * Rows of strings and directives that span lines. The text of an `opening` row
+ * may be indented but not otherwise changed; an `interior` row must stay as it is.
+ * Taken from the lexer, because a syntax error can hide a string in the tree.
+ */
+function collectLiteralRows(source: string): { opening: Set<number>; interior: Set<number> } {
+  const opening = new Set<number>();
+  const interior = new Set<number>();
+  let row = 0;
+  let at = 0;
+  const rowAt = (offset: number): number => {
+    for (let i = source.indexOf("\n", at); i >= 0 && i < offset; i = source.indexOf("\n", at)) {
+      row++;
+      at = i + 1;
+    }
+    return row;
+  };
+  for (const token of tokenize(source)) {
+    if (token.kind !== "string" && token.kind !== "directive") continue;
+    const first = rowAt(token.start);
+    const last = rowAt(token.end);
+    if (last > first && token.kind === "string") opening.add(first);
+    for (let r = first + 1; r <= last; r++) interior.add(r);
+  }
+  return { opening, interior };
+}
+
+/**
+ * Remove trailing whitespace, except after a backslash: `\` followed by a blank
+ * is not a continuation, and without the blank it would swallow the next line.
+ */
+function trimLineEnd(line: string): string {
+  const trimmed = line.trimEnd();
+  return trimmed.endsWith("\\") ? line : trimmed;
 }
 
 /**
@@ -313,6 +388,8 @@ function formatOnce(
   // Layout for continuation rows of multi-line comments/strings.
   const { starAlign, verbatim } = collectCommentLayout(tree.rootNode, indents, sourceLines);
 
+  const literalRows = collectLiteralRows(source);
+
   // Free the parse tree now that the line maps are built. web-tree-sitter trees
   // hold WASM memory that is not garbage-collected; leaking one per pass (and
   // format() runs several) exhausts the heap over a long-lived process or batch.
@@ -334,7 +411,7 @@ function formatOnce(
 
     // Other continuation rows of a multi-line comment/string literal are
     // preserved verbatim — no indent, trim, or whitespace normalization.
-    if (verbatim.has(i)) {
+    if (verbatim.has(i) || literalRows.interior.has(i)) {
       formattedLines.push(originalLine);
       continue;
     }
@@ -372,15 +449,18 @@ function formatOnce(
       ? "\t".repeat(Math.round(indent / options.tabSize))
       : " ".repeat(indent);
 
+    // Blanks at the end of this row belong to the string that starts on it.
+    if (literalRows.opening.has(i)) {
+      formattedLines.push(newIndent + content);
+      continue;
+    }
+
     // Strip trailing whitespace from content
-    const trimmedContent2 = content.trimEnd();
-    // Preprocessor directives that continue onto the next line (`#define … \`)
-    // keep their internal whitespace: the trailing alignment before `\` is
-    // intentional, and later macro rows are already preserved verbatim.
-    const isMacroHead = content.trimStart().startsWith("#") && trimmedContent2.endsWith("\\");
+    const trimmedContent2 = trimLineEnd(content);
     // Normalize internal whitespace: tabs → spaces, collapse multiple spaces.
-    // String literals and comments are preserved.
-    const normalizedContent = isMacroHead
+    // String literals, comments and directives are preserved: a directive is
+    // one token, and its spacing is often deliberate alignment.
+    const normalizedContent = content.startsWith("#")
       ? trimmedContent2
       : normalizeInternalWhitespace(trimmedContent2);
     formattedLines.push(newIndent + normalizedContent);

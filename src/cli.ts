@@ -29,7 +29,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Parser } from "web-tree-sitter";
-import { format, FormatOptions, DEFAULT_OPTIONS } from "./formatter";
+import { formatWithReport, FormatOptions, DEFAULT_OPTIONS } from "./formatter";
 
 /**
  * Directory of the running script, resolved at runtime.
@@ -243,8 +243,16 @@ function toFormatOpts(opts: CliOpts): FormatOptions {
   };
 }
 
-function formatSource(source: string, opts: CliOpts): string {
-  return format(source, toFormatOpts(opts), parser);
+/** Format one source; `name` is what a warning calls it. */
+function formatSource(source: string, opts: CliOpts, name: string): string {
+  const report = formatWithReport(source, toFormatOpts(opts), parser);
+  if (report.refused) {
+    console.error(
+      `warning: ${name}: left unchanged, because formatting would have changed its tokens. ` +
+        "This is a defect in pike-fmt, please report it: https://github.com/TheSmuks/pike-fmt/issues",
+    );
+  }
+  return report.text;
 }
 
 // ---------------------------------------------------------------------------
@@ -351,7 +359,7 @@ function findPikeFiles(dirPath: string): string[] {
 function processFile(filePath: string, opts: CliOpts): "changed" | "unchanged" | "error" {
   try {
     const original = fs.readFileSync(filePath, "utf8");
-    const formatted = formatSource(original, opts);
+    const formatted = formatSource(original, opts, filePath);
     const changed = original !== formatted;
 
     if (opts.diff) {
@@ -397,7 +405,7 @@ async function main(): Promise<void> {
     });
 
     try {
-      const formatted = formatSource(source, opts);
+      const formatted = formatSource(source, opts, "standard input");
       process.stdout.write(formatted);
       process.exit(0);
     } catch (err) {
