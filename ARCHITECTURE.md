@@ -4,34 +4,34 @@
 
 pike-fmt is a standalone Pike source code formatter built on web-tree-sitter and the
 tree-sitter-pike grammar. It performs a depth-first tree walk of Pike source code,
-producing normalized output that preserves program structure while standardizing
-indentation and whitespace.
-
-### Phases
-
-| Phase | Scope |
-|-------|-------|
-| Phase 1 | Indentation normalization only. Brace position preserved from input. |
-| Phase 3 | Indentation + trailing whitespace removal + blank line normalization. |
-| Phase 4 (experimental) | Indentation + whitespace + operator spacing normalization. Disabled by default. |
+and changes only the blanks at the start and at the end of lines. `operatorSpacing`
+also changes the blanks between tokens.
 
 ### Data Flow
 
 ```
-Pike source → tree-sitter parse → tree walk → normalized output
+Pike source → tree-sitter parse → layout of rows → indentation → [operator spacing] → token guard
 ```
 
 ## Core Components
 
 ### `src/formatter.ts`
 
-The canonical formatter module. Contains:
-- `INDENT_NODES` — set of node types that affect indentation depth
+Entry points and options:
 - `format(source, options?, parser)` — main entry point, returns the formatted string
 - `formatWithReport(source, options?, parser)` — the same, with a `refused` flag
 - `guardTokens(source, formatted)` — returns the input when formatting changed a token
-- `normalizeIndent(tree, source, options?)` — depth-first tree walk with same-line brace detection
 - `normalizeOperatorSpacing(source)` — experimental operator spacing (Phase 4)
+
+### `src/layout.ts`, `src/indent.ts`, `src/rows.ts`
+
+`layOut(root, rows)` walks the tree once and gives each row a place relative to an earlier row: a number of levels, or "keep the distance". A row that starts a statement, a declaration, a brace or a label gets levels; every other row keeps its distance. `indentRows()` turns the places into text, and `readRows()` tells it from the lexer which rows start inside a string, a comment or a directive.
+
+**Invariants:**
+- Rows map one to one from input to output. Nothing is joined, split or removed, except blank lines at the end of the file.
+- The lexer decides where strings and directives are, not the tree. Rows inside a string are never touched.
+- Children of a node with a syntax error keep their distance; only what is well-formed inside them is laid out.
+- The result is stable after one pass. Every decision that depends on a column of the input holds again for the output.
 
 ### `src/lexer.ts`
 
@@ -71,7 +71,10 @@ Test harness with tree-sitter-pike initialization:
 
 ```
 src/
-  formatter.ts       # Tree-walking formatter using tree-sitter-pike
+  formatter.ts       # Entry points, options and the token guard
+  layout.ts          # Where each row belongs, from the parse tree
+  indent.ts          # Indentation and trailing blanks, from the layout
+  rows.ts            # Which rows start inside a string, comment or directive
   lexer.ts           # Pike lexer, independent of tree-sitter; token comparison
   text.ts            # Blanks and line endings
   cli.ts             # CLI entry point (args, file I/O, modes)
@@ -80,6 +83,7 @@ tests/
   formatter.test.ts  # Integration tests against corpus fixtures
   diff.test.ts       # Unit tests for diff utilities
   tokens.test.ts     # Lexer, token guard, string contents
+  alignment.test.ts  # What default mode changes and what it keeps
   bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)

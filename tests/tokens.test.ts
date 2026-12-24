@@ -115,8 +115,9 @@ test("keeps the spacing inside directives", async () => {
 
 describe.skipIf(!hasPike)("a formatted program still does the same", () => {
   const programs: [name: string, source: string][] = [
-    ["multi-line strings", `int main() {\n      write("%O", #"a   \n  b  \n");\n      write("%O", #(c   \n "d  \n#));\n}\n`],
-    ["string continuation", `int main() {\n      write("%O", "a   \\\n   b");\n}\n`],
+    ["multi-line strings", `int main() {\n      write("%O", #"a   \n  b  \n");\n}\nstring s() {\nreturn "x";\n}\n`],
+    ["delimited strings", `string s() {\nreturn "x";\n}\nint main() {\n      write("%O", #(c   \n "d  \n#) + s());\n}\n`],
+    ["string continuation", `string s() {\nreturn "x";\n}\nint main() {\n      write("%O", "a   \\\n   b" + s());\n}\n`],
     // Stripping the blank after the backslash would swallow the next line.
     ["comment that ends in backslash and blank", `int main() {\n      // a \\ \n      write("kept");\n}\n`],
     ["directive that ends in a comment", `#define A 1 /* c  \n   c */ + 2\nint main() {\n      write("%O", A);\n}\n`],

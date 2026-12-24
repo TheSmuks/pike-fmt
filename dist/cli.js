@@ -3254,6 +3254,235 @@ import * as fs2 from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// src/layout.ts
+function inside(base) {
+  return { row: base.row, levels: base.levels + 1 };
+}
+var CONTROL_FLOW = new Set([
+  "if_statement",
+  "for_statement",
+  "while_statement",
+  "do_while_statement",
+  "foreach_statement",
+  "switch_statement"
+]);
+var BODIES = new Set(["block", "class_body"]);
+var BRACED = new Set(["enum_decl", "modifier_block"]);
+var COMMENTS = new Set(["line_comment", "block_comment", "autodoc_comment"]);
+var DIRECTIVES = new Set([
+  "preprocessor_directive",
+  "preproc_if",
+  "preproc_branch",
+  "preproc_endif",
+  "preproc_define",
+  "preproc_undef",
+  "preproc_include"
+]);
+var CASE_LABELS = new Set(["case_clause", "default_clause"]);
+function isBroken(node) {
+  return node.children.some((child) => child.type === "ERROR" || child.isMissing);
+}
+
+class LayoutBuilder {
+  rows;
+  places;
+  constructor(rows) {
+    this.rows = rows;
+    this.places = new Array(rows.length);
+  }
+  startsRow(node) {
+    return node.startPosition.column === this.rows[node.startPosition.row].blanks;
+  }
+  place(node, base) {
+    const { row } = node.startPosition;
+    if (!this.startsRow(node) || row === base.row)
+      return;
+    this.places[row] ??= base;
+  }
+  keepRest(node) {
+    const first = node.startPosition.row;
+    for (let row = first + 1;row <= node.endPosition.row; row++) {
+      this.places[row] ??= { row: first, levels: "keep" };
+    }
+  }
+  program(root) {
+    const margin = { row: -1, levels: 0 };
+    const broken = isBroken(root);
+    for (const child of root.children) {
+      if (broken)
+        this.kept(child);
+      else
+        this.statement(child, margin);
+    }
+  }
+  statement(node, base) {
+    if (DIRECTIVES.has(node.type))
+      return;
+    const starts = this.startsRow(node);
+    this.place(node, base);
+    if (node.startPosition.row === node.endPosition.row)
+      return;
+    this.parts(node, starts ? { row: node.startPosition.row, levels: 0 } : base);
+    this.keepRest(node);
+  }
+  kept(node) {
+    if (DIRECTIVES.has(node.type))
+      return;
+    const row = node.startPosition.row;
+    if (row === node.endPosition.row)
+      return;
+    this.parts(node, { row, levels: 0 });
+    this.keepRest(node);
+  }
+  parts(node, base) {
+    if (isBroken(node))
+      for (const child of node.children)
+        this.kept(child);
+    else if (BODIES.has(node.type))
+      this.body(node, base);
+    else if (BRACED.has(node.type))
+      this.braced(node, base);
+    else if (CONTROL_FLOW.has(node.type))
+      this.controlFlow(node, base);
+    else if (node.type === "labeled_statement")
+      for (const child of node.children)
+        this.statement(child, base);
+    else
+      for (const child of node.children)
+        this.part(node, child, base);
+  }
+  part(parent, child, base) {
+    if (CONTROL_FLOW.has(child.type) && this.startsRow(child)) {
+      this.kept(child);
+    } else if (!BODIES.has(child.type)) {
+      if (child.startPosition.row !== child.endPosition.row)
+        this.parts(child, base);
+    } else if (parent.type.endsWith("_expr") || parent.type === "anon_class") {
+      this.expressionBody(child, parent.startPosition.row);
+    } else {
+      this.place(child, base);
+      this.parts(child, base);
+    }
+  }
+  body(node, base) {
+    for (const child of node.children) {
+      if (child.type === "{" || child.type === "}")
+        this.place(child, base);
+      else
+        this.statement(child, inside(base));
+    }
+  }
+  expressionBody(node, row) {
+    if (node.startPosition.row === node.endPosition.row)
+      return;
+    const columns = new Set;
+    for (const child of node.children) {
+      const start2 = this.rows[child.startPosition.row];
+      const isStatement = child.type !== "{" && child.type !== "}" && !COMMENTS.has(child.type) && !DIRECTIVES.has(child.type);
+      if (isStatement && this.startsRow(child))
+        columns.add(start2.column);
+    }
+    const isAligned = columns.size < 2 && [...columns].every((column) => column > this.rows[row].column);
+    if (isAligned || isBroken(node)) {
+      for (const child of node.children)
+        this.kept(child);
+    } else {
+      this.parts(node, { row, levels: 0 });
+    }
+  }
+  braced(node, base) {
+    const open = node.children.findIndex((child) => child.type === "{");
+    node.children.forEach((child, i2) => {
+      if (child.type === "{" || child.type === "}")
+        this.place(child, base);
+      else if (i2 > open)
+        this.statement(child, inside(base));
+    });
+  }
+  controlFlow(node, base) {
+    const { children } = node;
+    let inCondition = node.type !== "do_while_statement";
+    let owner = base;
+    children.forEach((child, i2) => {
+      if (inCondition) {
+        this.part(node, child, base);
+        if (child.type !== ")")
+          return;
+        inCondition = false;
+        this.condition(node.startPosition.row, child.startPosition.row);
+      } else if (child.type === "while") {
+        this.place(child, base);
+        inCondition = true;
+      } else if (!child.isNamed) {
+        this.place(child, owner);
+      } else if (DIRECTIVES.has(child.type)) {
+        return;
+      } else if (COMMENTS.has(child.type)) {
+        const next = children.slice(i2 + 1).find((sibling) => !COMMENTS.has(sibling.type) && !DIRECTIVES.has(sibling.type));
+        this.statement(child, next?.type === "else" ? owner : inside(owner));
+      } else if (child.type === "block") {
+        this.place(child, owner);
+        if (node.type === "switch_statement")
+          this.switchBody(child, base);
+        else
+          this.parts(child, owner);
+      } else {
+        this.statement(child, this.startsRow(child) ? inside(owner) : owner);
+        owner = this.openIf(child, owner) ?? owner;
+      }
+    });
+  }
+  openIf(body2, base) {
+    if (body2 === undefined || !CONTROL_FLOW.has(body2.type) || body2.type === "do_while_statement")
+      return null;
+    const own = this.startsRow(body2) ? { row: body2.startPosition.row, levels: 0 } : base;
+    const statements = body2.namedChildren.filter((child) => !COMMENTS.has(child.type) && !DIRECTIVES.has(child.type));
+    const inner = this.openIf(statements[statements.length - 1], own);
+    if (inner !== null || body2.type !== "if_statement")
+      return inner;
+    return body2.children.some((child) => child.type === "else") ? null : own;
+  }
+  condition(first, last) {
+    let moved = first;
+    for (let row = first + 1;row <= last; row++) {
+      const { column, first: character } = this.rows[row];
+      if (character === "" || ")]}".includes(character))
+        continue;
+      if (column <= this.rows[first].column) {
+        this.places[row] ??= { row: first, levels: 2 };
+        moved = row;
+      } else if (moved !== first) {
+        this.places[row] ??= { row: moved, levels: "keep" };
+      }
+    }
+  }
+  switchBody(node, base) {
+    if (isBroken(node)) {
+      for (const child of node.children)
+        this.kept(child);
+      return;
+    }
+    const labels = inside(base);
+    let labelRow = -1;
+    for (const child of node.children) {
+      if (child.type === "{" || child.type === "}") {
+        this.place(child, base);
+      } else if (CASE_LABELS.has(child.type)) {
+        this.statement(child, labels);
+        labelRow = child.endPosition.row;
+      } else {
+        const followsLabel = child.startPosition.row === labelRow || labelRow < 0;
+        this.statement(child, followsLabel ? labels : inside(labels));
+      }
+    }
+  }
+}
+function layOut(root, rows) {
+  const builder = new LayoutBuilder(rows);
+  builder.program(root);
+  return builder.places;
+}
+
 // src/lexer.ts
 var TAB = 9;
 var NEWLINE = 10;
@@ -3415,6 +3644,16 @@ function sameTokens(before, after) {
 function leadingBlanks(line) {
   return line.match(/^[ \t]*/)?.[0] ?? "";
 }
+var TAB_STOP = 8;
+function widthOf(blanks) {
+  let width = 0;
+  for (const blank of blanks)
+    width = blank === "\t" ? width - width % TAB_STOP + TAB_STOP : width + 1;
+  return width;
+}
+function tabsOfWidth(width) {
+  return "\t".repeat(Math.floor(width / TAB_STOP)) + " ".repeat(width % TAB_STOP);
+}
 function trimBlanks(line) {
   return line.replace(/^[ \t]+|[ \t]+$/g, "");
 }
@@ -3463,6 +3702,110 @@ function asciiForParsing(source) {
   return source.replace(/[^\x00-\x7f]/g, "x");
 }
 
+// src/rows.ts
+function readRows(source) {
+  const lines = source.split(`
+`);
+  const rows = lines.map((text, row2) => ({
+    text,
+    inside: null,
+    tokenRow: row2,
+    endsInString: false,
+    isDirective: false,
+    under: null
+  }));
+  let row = 0;
+  let rowStart = 0;
+  let trailing = null;
+  for (const token of tokenize(source)) {
+    while (rowStart + lines[row].length < token.start)
+      rowStart += lines[row++].length + 1;
+    if (token.kind === "directive" && token.start === rowStart + leadingBlanks(lines[row]).length) {
+      rows[row].isDirective = true;
+    }
+    if (source.startsWith("//", token.start) && token.kind === "comment") {
+      const before = lines[row].slice(0, token.start - rowStart);
+      const column = widthOf(before);
+      if (before !== leadingBlanks(before)) {
+        trailing = { row, length: trimLineEnd(lines[row]).length - before.length, column, lastRow: row };
+      } else if (trailing?.lastRow === row - 1 && trailing.column === column) {
+        rows[row].under = trailing;
+        trailing.lastRow = row;
+      }
+    }
+    const tokenRow = row;
+    while (rowStart + lines[row].length < token.end) {
+      rows[row].endsInString = token.kind === "string";
+      rowStart += lines[row++].length + 1;
+      rows[row].inside = token.kind;
+      rows[row].tokenRow = tokenRow;
+    }
+  }
+  return rows;
+}
+
+// src/indent.ts
+function levelsOf(count, options) {
+  return options.useTabs ? "\t".repeat(count) : " ".repeat(count * options.tabSize);
+}
+function keepDistance(own, from, to, options) {
+  if (options.useTabs && own.startsWith(from))
+    return to + own.slice(from.length);
+  const distance = widthOf(own) - widthOf(from);
+  if (options.useTabs && distance >= 0)
+    return to + " ".repeat(distance);
+  const width = Math.max(0, widthOf(to) + distance);
+  return options.useTabs ? tabsOfWidth(width) : " ".repeat(width);
+}
+function alignUnder(comment, formatted, indent, own, options) {
+  const line = trimLineEnd(formatted);
+  const column = widthOf(line.slice(0, line.length - comment.length));
+  if (widthOf(own) === column)
+    return own;
+  return options.useTabs ? indent + " ".repeat(column - widthOf(indent)) : " ".repeat(column);
+}
+function placeOf(row, places, index) {
+  if (row.inside !== null)
+    return { row: row.tokenRow, levels: "keep" };
+  if (row.isDirective)
+    return { row: -1, levels: 0 };
+  return places[index] ?? { row: -1, levels: "keep" };
+}
+function indentRows(source, root, options) {
+  const rows = readRows(source);
+  const before = rows.map((row) => leadingBlanks(row.text));
+  const places = layOut(root, rows.map((row, i2) => ({
+    blanks: before[i2].length,
+    column: widthOf(before[i2]),
+    first: row.inside !== null || row.isDirective ? "" : row.text.charAt(before[i2].length)
+  })));
+  const after = [];
+  const result = [];
+  const indentRow = (row, i2) => {
+    if (row.inside === "string") {
+      after.push(before[i2]);
+      return row.text;
+    }
+    if (row.inside === "directive") {
+      after.push(before[i2]);
+      return row.endsInString ? row.text : trimLineEnd(row.text);
+    }
+    const place = placeOf(row, places, i2);
+    const from = place.row < 0 ? "" : before[place.row];
+    const to = place.row < 0 ? "" : after[place.row];
+    let indent = place.levels === "keep" ? keepDistance(before[i2], from, to, options) : to + levelsOf(place.levels, options);
+    if (row.under)
+      indent = alignUnder(row.under, result[row.under.row], after[row.under.row], indent, options);
+    after.push(indent);
+    const content = row.text.slice(before[i2].length);
+    if (row.endsInString)
+      return indent + content;
+    return content === "" ? "" : indent + trimLineEnd(content);
+  };
+  rows.forEach((row, i2) => result.push(indentRow(row, i2)));
+  return result;
+}
+
 // src/formatter.ts
 var DEFAULT_OPTIONS = {
   tabSize: 2,
@@ -3470,32 +3813,46 @@ var DEFAULT_OPTIONS = {
   insertFinalNewline: true,
   operatorSpacing: false
 };
-var CONTROL_FLOW_WITH_BODY = new Set([
-  "if_statement",
-  "for_statement",
-  "while_statement",
-  "do_while_statement",
-  "foreach_statement"
-]);
-var BARE_BODY_TYPES = new Set([
-  "expression_statement",
-  "break_statement",
-  "continue_statement",
-  "return_statement",
-  "if_statement",
-  "for_statement",
-  "while_statement",
-  "do_while_statement",
-  "foreach_statement",
-  "switch_statement"
-]);
-var INDENT_NODES = new Set([
-  "class_body",
-  "block",
-  "case_clause",
-  "default_clause",
-  "enum_decl"
-]);
+function guardTokens(source, formatted) {
+  if (sameTokens(source, formatted))
+    return { text: formatted, refused: false };
+  return { text: source, refused: true };
+}
+function formatWithReport(source, opts = {}, parser) {
+  return guardTokens(source, formatUnguarded(source, opts, parser));
+}
+function formatUnguarded(source, opts, parser) {
+  const options = { ...DEFAULT_OPTIONS, ...opts };
+  if (!parser) {
+    throw new Error("Pike formatter requires an initialized tree-sitter parser");
+  }
+  const { text, ending } = normalizeLineEndings(source);
+  const tree = parser.parse(asciiForParsing(text));
+  if (!tree) {
+    throw new Error("Parse failed: tree is null");
+  }
+  try {
+    const rows = indentRows(text, tree.rootNode, options);
+    const formatted = endsInsideToken(text) ? rows.join(`
+`) : endFile(rows, options.insertFinalNewline);
+    const spaced = options.operatorSpacing ? normalizeOperatorSpacing(formatted, parser) : formatted;
+    return restoreLineEndings(spaced, ending);
+  } finally {
+    tree.delete();
+  }
+}
+function endsInsideToken(source) {
+  return tokenize(source + `
+`).at(-1)?.end === source.length + 1;
+}
+function endFile(rows, finalNewline) {
+  let count = rows.length;
+  while (count > 0 && rows[count - 1] === "")
+    count--;
+  return rows.slice(0, count).join(`
+`) + (finalNewline ? `
+` : "");
+}
 var BINARY_OPS = new Set([
   "+",
   "-",
@@ -3570,155 +3927,6 @@ function collectTokens(node) {
     tokens.push(...collectTokens(child));
   }
   return tokens;
-}
-function collectCommentLayout(node, indents, lines) {
-  const starAlign = new Map;
-  const verbatim = new Set;
-  const walk = (n) => {
-    if (n.childCount === 0) {
-      if (n.endPosition.row > n.startPosition.row) {
-        const starStyled = n.text.startsWith("/*") && trimBlanks(lines[n.startPosition.row + 1] ?? "").startsWith("*");
-        const base = indents.get(n.startPosition.row) ?? 0;
-        for (let r = n.startPosition.row + 1;r <= n.endPosition.row; r++) {
-          if (starStyled && trimBlanks(lines[r] ?? "").startsWith("*")) {
-            starAlign.set(r, base + 1);
-          } else {
-            verbatim.add(r);
-          }
-        }
-      }
-      return;
-    }
-    for (const child of n.children)
-      walk(child);
-  };
-  walk(node);
-  return { starAlign, verbatim };
-}
-var STABILIZE_MAX_PASSES = 4;
-function guardTokens(source, formatted) {
-  if (sameTokens(source, formatted))
-    return { text: formatted, refused: false };
-  return { text: source, refused: true };
-}
-function formatWithReport(source, opts = {}, parser) {
-  return guardTokens(source, formatUnguarded(source, opts, parser));
-}
-function formatUnguarded(source, opts, parser) {
-  const options = { ...DEFAULT_OPTIONS, ...opts };
-  if (!parser) {
-    throw new Error(" Pike formatter requires an initialized tree-sitter parser");
-  }
-  const { text, ending } = normalizeLineEndings(source);
-  return restoreLineEndings(formatStable(text, options, parser), ending);
-}
-function formatStable(source, options, parser) {
-  const first = formatOnce(source, options, parser);
-  let result = first.result;
-  if (!first.elseJoined)
-    return result;
-  for (let pass = 0;pass < STABILIZE_MAX_PASSES; pass++) {
-    const next = formatOnce(result, options, parser);
-    if (next.result === result)
-      break;
-    result = next.result;
-  }
-  return result;
-}
-function collectLiteralRows(source) {
-  const opening = new Set;
-  const interior = new Set;
-  let row = 0;
-  let at = 0;
-  const rowAt = (offset) => {
-    for (let i2 = source.indexOf(`
-`, at);i2 >= 0 && i2 < offset; i2 = source.indexOf(`
-`, at)) {
-      row++;
-      at = i2 + 1;
-    }
-    return row;
-  };
-  for (const token of tokenize(source)) {
-    if (token.kind !== "string" && token.kind !== "directive")
-      continue;
-    const first = rowAt(token.start);
-    const last = rowAt(token.end);
-    if (last > first && token.kind === "string")
-      opening.add(first);
-    for (let r = first + 1;r <= last; r++)
-      interior.add(r);
-  }
-  return { opening, interior };
-}
-function formatOnce(source, options, parser) {
-  const tree = parser.parse(asciiForParsing(source));
-  if (!tree) {
-    throw new Error("Parse failed: tree is null");
-  }
-  const sourceLines = source.split(`
-`);
-  const indents = new Map;
-  const baseIndents = new Map;
-  computeLineIndents(tree.rootNode, options, 0, sourceLines, { indents, baseIndents });
-  const { starAlign, verbatim } = collectCommentLayout(tree.rootNode, indents, sourceLines);
-  const literalRows = collectLiteralRows(source);
-  tree.delete();
-  const originalLines = sourceLines;
-  const formattedLines = [];
-  for (let i2 = 0;i2 < originalLines.length; i2++) {
-    const originalLine = originalLines[i2];
-    const starIndent = starAlign.get(i2);
-    if (starIndent !== undefined) {
-      formattedLines.push(" ".repeat(starIndent) + trimBlanks(originalLine));
-      continue;
-    }
-    if (verbatim.has(i2) || literalRows.interior.has(i2)) {
-      formattedLines.push(originalLine);
-      continue;
-    }
-    const isBlank = trimBlanks(originalLine) === "";
-    if (isBlank) {
-      formattedLines.push("");
-      continue;
-    }
-    const originalIndent = leadingBlanks(originalLine);
-    const content = originalLine.slice(originalIndent.length);
-    let indent = indents.get(i2) ?? 0;
-    const isContinuation = isContinuationLine(originalLines, i2);
-    if (isContinuation) {
-      indent = continuationIndent(originalLines, indents, options, i2);
-    }
-    if (!isContinuation && indent > 0 && trimLineEnd(content).endsWith("{")) {
-      indent = baseIndents.get(i2) ?? 0;
-    }
-    if (content.startsWith("#")) {
-      indent = 0;
-    }
-    const newIndent = options.useTabs ? "\t".repeat(Math.round(indent / options.tabSize)) : " ".repeat(indent);
-    if (literalRows.opening.has(i2)) {
-      formattedLines.push(newIndent + content);
-      continue;
-    }
-    const trimmedContent2 = trimLineEnd(content);
-    const normalizedContent = content.startsWith("#") ? trimmedContent2 : normalizeInternalWhitespace(trimmedContent2);
-    formattedLines.push(newIndent + normalizedContent);
-  }
-  const { lines: resultLines, joined: elseJoined } = joinElseLines(collapseBlankLines(formattedLines));
-  let result = resultLines.join(`
-`);
-  if (options.insertFinalNewline && !result.endsWith(`
-`)) {
-    result += `
-`;
-  } else if (!options.insertFinalNewline && result.endsWith(`
-`)) {
-    result = result.replace(/\n+$/, "");
-  }
-  if (options.operatorSpacing) {
-    result = normalizeOperatorSpacing(result, parser);
-  }
-  return { result, elseJoined };
 }
 function normalizeOperatorSpacing(source, parser) {
   const lines = source.split(`
@@ -3852,287 +4060,6 @@ function applyTokenSpacing(tokens) {
   out2 = out2.replace(/\. /g, ".");
   out2 = out2.replace(/  +/g, " ");
   return trimBlanks(out2);
-}
-function findCommentStart(line) {
-  let inString = false;
-  let stringChar = "";
-  for (let i2 = 0;i2 < line.length; i2++) {
-    const ch = line[i2];
-    if (inString) {
-      if (ch === "\\") {
-        i2++;
-        continue;
-      }
-      if (ch === stringChar)
-        inString = false;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      inString = true;
-      stringChar = ch;
-      continue;
-    }
-    if (ch === "/" && (line[i2 + 1] === "/" || line[i2 + 1] === "*"))
-      return i2;
-  }
-  return -1;
-}
-function normalizeInternalWhitespace(line) {
-  const commentIdx = findCommentStart(line);
-  if (commentIdx >= 0) {
-    return normalizeCode(line.slice(0, commentIdx)) + line.slice(commentIdx);
-  }
-  return normalizeCode(line);
-}
-function normalizeCode(fragment) {
-  if (/["']/.test(fragment)) {
-    return normalizeTabsAndCollapseSpaces(fragment);
-  }
-  return fragment.replace(/\t/g, " ").replace(/  +/g, " ");
-}
-function normalizeTabsAndCollapseSpaces(line) {
-  let result = "";
-  let inString = false;
-  let stringChar = "";
-  let i2 = 0;
-  while (i2 < line.length) {
-    const ch = line[i2];
-    if ((ch === '"' || ch === "'" || ch === "`") && !inString) {
-      inString = true;
-      stringChar = ch;
-      result += ch;
-      i2++;
-      continue;
-    }
-    if (inString && ch === stringChar && (i2 === 0 || line[i2 - 1] !== "\\")) {
-      inString = false;
-      result += ch;
-      i2++;
-      continue;
-    }
-    if (inString) {
-      result += ch;
-      i2++;
-      continue;
-    }
-    if (ch === "\t" || ch === " ") {
-      result += " ";
-      while (i2 + 1 < line.length && (line[i2 + 1] === " " || line[i2 + 1] === "\t"))
-        i2++;
-    } else {
-      result += ch;
-    }
-    i2++;
-  }
-  return result;
-}
-function collapseBlankLines(lines) {
-  if (lines.length === 0)
-    return lines;
-  let endIdx = lines.length;
-  while (endIdx > 0 && lines[endIdx - 1] === "") {
-    endIdx--;
-  }
-  const contentLines = lines.slice(0, endIdx);
-  const result = [];
-  let blankRun = 0;
-  for (const line of contentLines) {
-    if (line === "") {
-      blankRun++;
-      if (blankRun <= 2) {
-        result.push(line);
-      }
-    } else {
-      blankRun = 0;
-      result.push(line);
-    }
-  }
-  return result;
-}
-function joinElseLines(lines) {
-  const result = [];
-  let line = 0;
-  let joined = false;
-  while (line < lines.length) {
-    const current = lines[line] ?? "";
-    const next = lines[line + 1] ?? "";
-    if (trimBlanks(current) === "}" && /^[ \t]*else\b/.test(next)) {
-      result.push(`${current} ${trimBlanks(next)}`);
-      line += 2;
-      joined = true;
-      continue;
-    }
-    result.push(current);
-    line++;
-  }
-  return { lines: result, joined };
-}
-function isContinuationLine(lines, line) {
-  if (line === 0)
-    return false;
-  const current = trimBlanks(lines[line] ?? "");
-  if (current === "" || /^[}\])]/.test(current))
-    return false;
-  let balance = 0;
-  for (let i2 = line - 1;i2 >= 0; i2--) {
-    const text = stripStringsAndComments(lines[i2] ?? "");
-    if (i2 === line - 1 && trimBlanks(text).endsWith("{"))
-      return false;
-    balance += countChars(text, "(") + countChars(text, "[");
-    balance -= countChars(text, ")") + countChars(text, "]");
-    if (balance > 0)
-      return true;
-    if (balance < 0)
-      return false;
-    if (trimBlanks(text) === "")
-      return false;
-  }
-  return false;
-}
-function continuationIndent(lines, indents, opts, line) {
-  for (let i2 = line - 1;i2 >= 0; i2--) {
-    const text = stripStringsAndComments(lines[i2] ?? "");
-    if (countChars(text, "(") + countChars(text, "[") > countChars(text, ")") + countChars(text, "]")) {
-      return (indents.get(i2) ?? 0) + opts.tabSize * 2;
-    }
-  }
-  return indents.get(line) ?? 0;
-}
-function countChars(text, char) {
-  let count = 0;
-  for (const c of text) {
-    if (c === char)
-      count++;
-  }
-  return count;
-}
-function stripStringsAndComments(line) {
-  const commentStart = line.indexOf("//");
-  const code = commentStart >= 0 ? line.slice(0, commentStart) : line;
-  return code.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, "");
-}
-function hasPrevUnnamedSibling(node, text) {
-  let sib = node.previousSibling;
-  while (sib) {
-    if (!sib.isNamed && sib.text === text)
-      return true;
-    if (sib.isNamed) {
-      sib = sib.previousSibling;
-      continue;
-    }
-    break;
-  }
-  return false;
-}
-function isInlineElseBody(node) {
-  const sib = node.previousSibling;
-  return sib !== null && !sib.isNamed && sib.text === "else" && sib.startPosition.row === node.startPosition.row;
-}
-function parentType(node) {
-  const parent = node.parent;
-  return parent?.type ?? null;
-}
-function isSwitchBodyBlock(node) {
-  return node.type === "block" && parentType(node) === "switch_statement";
-}
-function computeSwitchBodyIndents(node, opts, baseIndent, lines, acc) {
-  const labelIndent = baseIndent + opts.tabSize;
-  const bodyIndent = labelIndent + opts.tabSize;
-  let afterLabel = false;
-  const labelRows = [];
-  for (const child of node.namedChildren) {
-    const isLabel = child.type === "case_clause" || child.type === "default_clause";
-    if (isLabel) {
-      labelRows.push(child.startPosition.row);
-      computeCaseLabelIndents(child, opts, labelIndent, lines, acc);
-      afterLabel = true;
-      continue;
-    }
-    const previous = child.previousNamedSibling;
-    const continuesLabel = child.type === "block" && previous !== null && (previous.type === "case_clause" || previous.type === "default_clause") && previous.startPosition.row === child.startPosition.row;
-    const childIndent = continuesLabel ? labelIndent : afterLabel ? bodyIndent : labelIndent;
-    computeLineIndents(child, opts, childIndent, lines, acc);
-    if (continuesLabel) {
-      acc.indents.set(child.startPosition.row, labelIndent);
-      acc.baseIndents.set(child.startPosition.row, labelIndent);
-    }
-    afterLabel = true;
-  }
-  for (const row of labelRows) {
-    acc.indents.set(row, labelIndent);
-    acc.baseIndents.set(row, labelIndent);
-  }
-  for (let line = node.startPosition.row;line <= node.endPosition.row; line++) {
-    if (acc.indents.has(line))
-      continue;
-    const trimmed = trimBlanks(lines[line] ?? "");
-    const structural = line === node.startPosition.row || line === node.endPosition.row || trimmed === "{" || trimmed === "}";
-    acc.indents.set(line, structural ? baseIndent : bodyIndent);
-    acc.baseIndents.set(line, baseIndent);
-  }
-}
-function computeCaseLabelIndents(node, opts, labelIndent, lines, acc) {
-  acc.indents.set(node.startPosition.row, labelIndent);
-  acc.baseIndents.set(node.startPosition.row, labelIndent);
-  for (const child of node.namedChildren) {
-    if (child.type !== "block")
-      continue;
-    computeLineIndents(child, opts, labelIndent, lines, acc);
-    acc.indents.set(node.startPosition.row, labelIndent);
-    acc.baseIndents.set(node.startPosition.row, labelIndent);
-  }
-}
-function computeLineIndents(node, opts, baseIndent, lines, acc) {
-  const indents = acc.indents;
-  const baseIndents = acc.baseIndents;
-  const startLine = node.startPosition.row;
-  const endLine = node.endPosition.row;
-  if (INDENT_NODES.has(node.type)) {
-    if (isSwitchBodyBlock(node)) {
-      computeSwitchBodyIndents(node, opts, baseIndent, lines, acc);
-      return;
-    }
-    const spansMultipleLines = node.startPosition.row !== node.endPosition.row;
-    if (!spansMultipleLines) {
-      for (let line = startLine;line <= endLine; line++) {
-        indents.set(line, baseIndent);
-        baseIndents.set(line, baseIndent);
-      }
-      return;
-    }
-    const newIndent = baseIndent + opts.tabSize;
-    const isEnumDecl = node.type === "enum_decl";
-    for (const child of node.namedChildren) {
-      if (isEnumDecl && !INDENT_NODES.has(child.type))
-        continue;
-      computeLineIndents(child, opts, newIndent, lines, acc);
-    }
-    for (let line = startLine;line <= endLine; line++) {
-      if (!indents.has(line)) {
-        const isLastLine = line === endLine;
-        const sourceLine = lines[line] ?? "";
-        const trimmed = trimBlanks(sourceLine);
-        const isStructural = isLastLine || trimmed === "{" || /^(class|enum|void|int|string|float|mapping|array|multiset|object|mixed|function|program)\b/.test(trimmed);
-        indents.set(line, isStructural ? baseIndent : newIndent);
-        baseIndents.set(line, baseIndent);
-      }
-    }
-  } else {
-    const isControlFlow = CONTROL_FLOW_WITH_BODY.has(node.type);
-    const bodyIndent = isControlFlow ? baseIndent + opts.tabSize : baseIndent;
-    for (const child of node.namedChildren) {
-      const isElseBranchControlFlow = isControlFlow && CONTROL_FLOW_WITH_BODY.has(child.type) && hasPrevUnnamedSibling(child, "else");
-      const isBareBody = isControlFlow && BARE_BODY_TYPES.has(child.type) && child.startPosition.row !== node.startPosition.row && !isElseBranchControlFlow && !isInlineElseBody(child);
-      const childIndent = isBareBody ? bodyIndent : baseIndent;
-      computeLineIndents(child, opts, childIndent, lines, acc);
-    }
-    for (let line = startLine;line <= endLine; line++) {
-      if (!indents.has(line)) {
-        indents.set(line, baseIndent);
-        baseIndents.set(line, baseIndent);
-      }
-    }
-  }
 }
 
 // src/cli.ts
