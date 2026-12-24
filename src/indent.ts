@@ -2,7 +2,7 @@
 
 import type { Node } from "web-tree-sitter";
 import { layOut, type Place } from "./layout";
-import { readRows, type Row, type TrailingComment } from "./rows";
+import type { Row, TrailingComment } from "./rows";
 import { leadingBlanks, tabsOfWidth, trimLineEnd, widthOf } from "./text";
 
 export interface IndentOptions {
@@ -51,8 +51,7 @@ function placeOf(row: Row, places: readonly (Place | undefined)[], index: number
  * Indent every row and remove trailing blanks. Rows map one to one: nothing is
  * joined, split or removed, so line numbers stay what they were.
  */
-export function indentRows(source: string, root: Node, options: IndentOptions): string[] {
-  const rows = readRows(source);
+export function indentRows(rows: readonly Row[], root: Node, options: IndentOptions): string[] {
   const before = rows.map((row) => leadingBlanks(row.text));
   const places = layOut(root, rows.map((row, i) => ({
     blanks: before[i].length,
@@ -65,7 +64,7 @@ export function indentRows(source: string, root: Node, options: IndentOptions): 
   const indentRow = (row: Row, i: number): string => {
     // A row inside a string is the string's value; one inside a directive may
     // be part of a string too, so only its trailing blanks go.
-    if (row.inside === "string") {
+    if (row.inside === "string" || row.isOff) {
       after.push(before[i]);
       return row.text;
     }

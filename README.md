@@ -98,6 +98,20 @@ Text inside strings and comments is kept; the lines of a comment move with its f
 
 > **Warning:** `--operator-spacing` is experimental and can damage `#define` lines ([#30](https://github.com/TheSmuks/pike-fmt/issues/30)). Review the diff before you commit.
 
+### Keep a part as it is
+
+The lines between these two comments are left alone, up to the end of the file if there is no `on`:
+
+```pike
+// pike-fmt: off
+constant matrix = ({ 1,0,0,
+                       0,1,0,
+                         0,0,1 });
+// pike-fmt: on
+```
+
+Each comment needs to be a `//` comment with nothing else in it. Only line endings are still made uniform inside a region.
+
 ## Options
 
 | Option | What it does |

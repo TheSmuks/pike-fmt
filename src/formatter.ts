@@ -12,6 +12,7 @@
 import { Parser, Node } from "web-tree-sitter";
 import { indentRows } from "./indent";
 import { sameTokens, tokenize } from "./lexer";
+import { readRows } from "./rows";
 import { asciiForParsing, leadingBlanks, normalizeLineEndings, restoreLineEndings, trimBlanks } from "./text";
 
 export interface FormatOptions {
@@ -82,8 +83,10 @@ function formatUnguarded(source: string, opts: Partial<FormatOptions>, parser?: 
     throw new Error("Parse failed: tree is null");
   }
   try {
-    const rows = indentRows(text, tree.rootNode, options);
-    const formatted = endsInsideToken(text) ? rows.join("\n") : endFile(rows, options.insertFinalNewline);
+    const rows = readRows(text);
+    const indented = indentRows(rows, tree.rootNode, options);
+    const isEndKept = endsInsideToken(text) || rows[rows.length - 1].isOff;
+    const formatted = isEndKept ? indented.join("\n") : endFile(indented, options.insertFinalNewline);
     const spaced = options.operatorSpacing ? normalizeOperatorSpacing(formatted, parser) : formatted;
     return restoreLineEndings(spaced, ending);
   } finally {
