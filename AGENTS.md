@@ -71,6 +71,7 @@ tests/
   alignment.test.ts  # What default mode changes and what it keeps
   regions.test.ts    # pike-fmt: off and on
   operator-spacing.test.ts # Blanks between tokens
+  check.test.ts      # --check: files to format, files with parse errors
   bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)
@@ -92,9 +93,9 @@ tree-sitter-pike.wasm
 
 - **Do not suppress errors.** Catching an exception and continuing silently is a bug.
 - **Exit code 0**: formatted (or already formatted), no changes needed
-- **Exit code 1**: error (parse failure, I/O error, or pike-fmt not found)
+- **Exit code 1**: I/O error, or a file needs formatting (`--check`). A parse error alone does not fail
 - **Exit code 2**: invalid arguments
-- **stderr is reserved for diagnostic output** when exit code is non-zero
+- **stderr is reserved for diagnostic output**: errors, warnings, and the file lists of `--check`
 
 ## CI/CD
 

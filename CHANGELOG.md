@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`--version` prints the version.**
+- **`--check` names the files.** Files that need formatting and files the parser could not read completely are listed separately on standard error. Only the first group makes it exit with 1. `formatWithReport()` has a `hasParseErrors` flag for the same.
 - **`// pike-fmt: off` and `// pike-fmt: on` keep the lines between them as they are** ([#37](https://github.com/TheSmuks/pike-fmt/issues/37)).
 - **Formatting can no longer change a token.** After formatting, the tokens of the result are compared with those of the input by a small lexer that does not depend on the parse tree. If they differ, the input is returned unchanged and the CLI prints a warning. Library users can call `formatWithReport()`, whose result has a `refused` flag; `format()` still returns a string.
 

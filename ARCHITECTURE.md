@@ -19,7 +19,7 @@ Pike source → tree-sitter parse → [operator spacing] → layout of rows → 
 
 Entry points and options:
 - `format(source, options?, parser)` — main entry point, returns the formatted string
-- `formatWithReport(source, options?, parser)` — the same, with a `refused` flag
+- `formatWithReport(source, options?, parser)` — the same, with the flags `refused` and `hasParseErrors`
 - `guardTokens(source, formatted)` — returns the input when formatting changed a token
 
 ### `src/layout.ts`, `src/indent.ts`, `src/rows.ts`
@@ -92,6 +92,7 @@ tests/
   alignment.test.ts  # What default mode changes and what it keeps
   regions.test.ts    # pike-fmt: off and on
   operator-spacing.test.ts # Blanks between tokens
+  check.test.ts      # --check: files to format, files with parse errors
   bytes.test.ts      # Encodings, line endings, CLI input and output
   helpers.ts         # Test harness with tree-sitter-pike init
   corpus/            # Input/expected fixture pairs (.pike files)

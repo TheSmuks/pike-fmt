@@ -117,7 +117,7 @@ Each comment needs to be a `//` comment with nothing else in it. Only line endin
 | Option | What it does |
 |---|---|
 | `-w`, `--write` | Write the result back to the files |
-| `--check` | Exit with 1 if a file needs formatting |
+| `--check` | Name the files that need formatting and exit with 1 if there are any |
 | `--diff` | Show what would change |
 | `--list` | List the files that would change |
 | `--tab-size <n>` | Spaces per level, 2 by default |
@@ -143,7 +143,7 @@ Then fail the build when a file is not formatted:
 npx pike-fmt --check .
 ```
 
-It does not check syntax: a file with a syntax error is formatted as well as possible, not reported.
+Files the parser could not read completely are named separately and do not fail the check. The cause can be a syntax error, or a macro used as syntax. Such files are formatted as well as possible.
 
 ## Part of the Pike tooling family
 
