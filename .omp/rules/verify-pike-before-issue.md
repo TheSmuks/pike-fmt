@@ -47,9 +47,7 @@ The Pike runtime (`pike`) is available at `/usr/local/bin/pike`. Version is **8.
 
 ### 2. Check Language Reference Before Claiming Missing Features
 
-Before claiming Pike lacks a feature, consult:
-- **Pike language reference** — `skill://pike-language-reference`
-- **Pike stdlib API** — `skill://pike-stdlib-api`
+Before claiming Pike lacks a feature, compile a minimal use of it as in step 1. The compiler's answer decides.
 
 Pike does **not** have:
 - Arrow lambda syntax (`(type x) => expr`) — Pike uses `lambda(type x) { return expr; }`
